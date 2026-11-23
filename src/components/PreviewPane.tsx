@@ -113,7 +113,8 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
             key={reloadKey}
             title={title || 'Pratinjau HTML'}
             srcDoc={htmlContent || '<div style="font-family:sans-serif;padding:2rem;text-align:center;color:#64748b;">Tiada kandungan HTML untuk dipratonton</div>'}
-            sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+            allow="web-share"
+            sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
             className="w-full h-full min-h-[500px] border-0 bg-white"
           />
         </div>

@@ -184,7 +184,8 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
       <iframe
         title={site.title}
         srcDoc={site.htmlContent}
-        sandbox="allow-scripts allow-modals allow-forms allow-same-origin"
+        allow="web-share"
+        sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
         className="w-full h-full border-0 bg-white"
       />
     </div>

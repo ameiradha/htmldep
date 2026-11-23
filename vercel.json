@@ -18,6 +18,15 @@
   ],
   "headers": [
     {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Permissions-Policy",
+          "value": "web-share=*"
+        }
+      ]
+    },
+    {
       "source": "/s/(.*)",
       "headers": [
         {
