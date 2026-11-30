@@ -1,18 +1,18 @@
-import React, { useEffect, useState } from 'react';
-import { getSiteBySlugOrId, type DeployedSite } from '../firebase';
-import { 
-  Globe, 
-  ExternalLink, 
-  Copy, 
-  Check, 
-  ArrowLeft, 
-  Code2, 
-  EyeOff, 
-  Eye, 
+import React, { useEffect, useState, useMemo } from 'react';
+import { getSiteBySlugOrId, getSiteFiles, type DeployedSite } from '../firebase';
+import {
+  Globe,
+  Copy,
+  Check,
+  ArrowLeft,
+  Code2,
+  EyeOff,
+  Eye,
   AlertCircle,
-  Sparkles
+  FileCode2
 } from 'lucide-react';
 import { formatBytes, getDisplayDomain, getPublicSiteUrl } from '../utils';
+import { type ProjectFileItem, bundleProjectHtml, findDefaultHtmlPath, isHtmlFile } from '../projectBundler';
 
 interface PublicSiteViewerProps {
   slug: string;
@@ -26,6 +26,8 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
   isLoggedIn
 }) => {
   const [site, setSite] = useState<DeployedSite | null>(null);
+  const [files, setFiles] = useState<ProjectFileItem[]>([]);
+  const [activeHtmlPath, setActiveHtmlPath] = useState<string>('index.html');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -39,10 +41,19 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
         setError(null);
         const fetched = await getSiteBySlugOrId(slug);
         if (fetched) {
+          const siteFiles = await getSiteFiles(fetched);
           setSite(fetched);
+          setFiles(siteFiles);
+
+          // Check optional ?page= parameter in URL
+          const params = new URLSearchParams(window.location.search);
+          const requestedPage = params.get('page') || undefined;
+          const initialPath = findDefaultHtmlPath(siteFiles, requestedPage || fetched.entryFile);
+          setActiveHtmlPath(initialPath);
+
           document.title = `${fetched.title} - HostDeploy`;
         } else {
-          setError('Laman web HTML ini tidak wujud atau telah dipadam oleh pemilik.');
+          setError('Laman web ini tidak wujud atau telah dipadam oleh pemilik.');
         }
       } catch (err: any) {
         console.error('Failed to load public site:', err);
@@ -54,6 +65,28 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
     fetchSite();
   }, [slug]);
 
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'HOSTDEPLOY_NAVIGATE' && typeof event.data.path === 'string') {
+        setActiveHtmlPath(event.data.path);
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
+
+  const htmlFiles = useMemo(() => files.filter((f) => isHtmlFile(f.path)), [files]);
+
+  const { bundledHtml, resolvedHtmlPath } = useMemo(
+    () => bundleProjectHtml(files, activeHtmlPath),
+    [files, activeHtmlPath]
+  );
+
+  const activeSourceFile = useMemo(
+    () => files.find((f) => f.path === resolvedHtmlPath) || files[0],
+    [files, resolvedHtmlPath]
+  );
+
   const handleCopy = () => {
     navigator.clipboard.writeText(getPublicSiteUrl(slug));
     setCopied(true);
@@ -64,7 +97,7 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-300 space-y-4">
         <div className="w-10 h-10 border-3 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
-        <p className="text-sm font-medium">Memuatkan laman HTML awam...</p>
+        <p className="text-sm font-medium">Memuatkan laman awam...</p>
         <span className="text-xs text-slate-500 font-mono">{getDisplayDomain(slug)}</span>
       </div>
     );
@@ -97,22 +130,41 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 flex flex-col">
       {/* Floating Top Mini Bar */}
       {showBanner ? (
-        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 max-w-xl w-[92%] sm:w-auto px-4 py-2 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl flex items-center justify-between gap-4 text-xs transition">
+        <div className="absolute top-3 left-1/2 -translate-x-1/2 z-50 max-w-2xl w-[94%] sm:w-auto px-4 py-2 bg-slate-900/95 backdrop-blur-md border border-slate-700/80 rounded-2xl shadow-2xl flex items-center justify-between gap-3 text-xs transition">
           <div className="flex items-center gap-2.5 truncate">
             <div className="w-6 h-6 rounded-lg bg-indigo-600 flex items-center justify-center text-white shrink-0">
               <Globe className="w-3.5 h-3.5" />
             </div>
             <div className="truncate">
-              <div className="font-semibold text-white truncate max-w-[160px] sm:max-w-xs">
+              <div className="font-semibold text-white truncate max-w-[140px] sm:max-w-xs">
                 {site.title}
               </div>
               <div className="text-[10px] text-indigo-400 font-mono truncate">
                 {getDisplayDomain(site.slug)} · v{site.version}
+                {files.length > 1 ? ` · ${files.length} fail` : ''}
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {htmlFiles.length > 1 && (
+              <div className="hidden sm:flex items-center gap-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1">
+                <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
+                <select
+                  value={resolvedHtmlPath}
+                  onChange={(e) => setActiveHtmlPath(e.target.value)}
+                  className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer max-w-[120px]"
+                  title="Pilih Halaman HTML"
+                >
+                  {htmlFiles.map((hf) => (
+                    <option key={hf.path} value={hf.path} className="bg-slate-900 text-slate-200">
+                      {hf.path}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <button
               onClick={handleCopy}
               className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition"
@@ -124,7 +176,7 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
             <button
               onClick={() => setShowSource(!showSource)}
               className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition"
-              title="Lihat Kod HTML"
+              title="Lihat Sumber Kod"
             >
               <Code2 className="w-4 h-4" />
             </button>
@@ -159,31 +211,32 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
       )}
 
       {/* Raw HTML Source Modal */}
-      {showSource && (
+      {showSource && activeSourceFile && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
           <div className="max-w-3xl w-full max-h-[85vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-            <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between">
-              <span className="text-xs font-bold text-white font-mono">
-                Sumber Kod ({formatBytes(site.fileSizeBytes)})
+            <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-white font-mono truncate">
+                {activeSourceFile.path} ({formatBytes(activeSourceFile.sizeBytes)})
               </span>
               <button
                 onClick={() => setShowSource(false)}
-                className="text-xs text-slate-400 hover:text-white px-2 py-1 bg-slate-800 rounded-lg"
+                className="text-xs text-slate-400 hover:text-white px-2.5 py-1 bg-slate-800 rounded-lg shrink-0"
               >
                 Tutup
               </button>
             </div>
             <pre className="p-4 flex-1 overflow-auto text-xs font-mono text-slate-200 bg-slate-950 selection:bg-indigo-600">
-              <code>{site.htmlContent}</code>
+              <code>{activeSourceFile.content}</code>
             </pre>
           </div>
         </div>
       )}
 
-      {/* Rendered HTML in Sandboxed Frame */}
+      {/* Rendered Multi-File HTML in Sandboxed Frame */}
       <iframe
-        title={site.title}
-        srcDoc={site.htmlContent}
+        key={resolvedHtmlPath}
+        title={`${site.title} - ${resolvedHtmlPath}`}
+        srcDoc={bundledHtml}
         allow="web-share"
         sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
         className="w-full h-full border-0 bg-white"

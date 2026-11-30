@@ -10,9 +10,11 @@ import {
   Download, 
   QrCode,
   Clock,
-  HardDrive
+  HardDrive,
+  Layers
 } from 'lucide-react';
-import { type DeployedSite } from '../firebase';
+import { type DeployedSite, getSiteFiles } from '../firebase';
+import { bundleProjectHtml } from '../projectBundler';
 import { formatBytes, formatDateRelative, getDisplayDomain } from '../utils';
 
 interface SiteCardProps {
@@ -33,8 +35,10 @@ export const SiteCard: React.FC<SiteCardProps> = ({
   getPublicUrl
 }) => {
   const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const publicUrl = getPublicUrl(site.slug);
   const displayDomain = getDisplayDomain(site.slug);
+  const fileCount = site.fileCount || 1;
 
   const handleCopyUrl = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -43,17 +47,30 @@ export const SiteCard: React.FC<SiteCardProps> = ({
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleDownload = (e: React.MouseEvent) => {
+  const handleDownload = async (e: React.MouseEvent) => {
     e.stopPropagation();
-    const blob = new Blob([site.htmlContent], { type: 'text/html' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${site.slug}.html`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    if (downloading) return;
+    try {
+      setDownloading(true);
+      let contentToDownload = site.htmlContent;
+      if (fileCount > 1) {
+        const files = await getSiteFiles(site, site.ownerId);
+        contentToDownload = bundleProjectHtml(files, site.entryFile).bundledHtml;
+      }
+      const blob = new Blob([contentToDownload], { type: 'text/html' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${site.slug}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Download error:', err);
+    } finally {
+      setDownloading(false);
+    }
   };
 
   return (
@@ -87,7 +104,16 @@ export const SiteCard: React.FC<SiteCardProps> = ({
         )}
 
         {/* Metadata info */}
-        <div className="flex flex-wrap items-center gap-y-1 gap-x-3 text-[11px] text-slate-500 pt-1">
+        <div className="flex flex-wrap items-center gap-y-1 gap-x-2.5 text-[11px] text-slate-500 pt-1">
+          {fileCount > 1 && (
+            <>
+              <span className="flex items-center gap-1 font-mono text-indigo-300">
+                <Layers className="w-3 h-3 text-indigo-400" />
+                {fileCount} fail
+              </span>
+              <span>·</span>
+            </>
+          )}
           <span className="flex items-center gap-1 font-mono">
             <HardDrive className="w-3 h-3 text-slate-400" />
             {formatBytes(site.fileSizeBytes)}
@@ -142,8 +168,9 @@ export const SiteCard: React.FC<SiteCardProps> = ({
 
           <button
             onClick={handleDownload}
-            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition"
-            title="Muat Turun Fail .html"
+            disabled={downloading}
+            className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 disabled:opacity-50 rounded-lg transition"
+            title={fileCount > 1 ? 'Muat Turun Projek Gabungan (.html)' : 'Muat Turun Fail .html'}
           >
             <Download className="w-4 h-4" />
           </button>
@@ -153,7 +180,7 @@ export const SiteCard: React.FC<SiteCardProps> = ({
           <button
             onClick={() => onEdit(site)}
             className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold transition flex items-center gap-1.5"
-            title="Kemaskini fail HTML dengan mengekalkan URL sedia ada"
+            title="Kemaskini fail projek dengan mengekalkan URL sedia ada"
           >
             <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
             <span>Kemaskini</span>

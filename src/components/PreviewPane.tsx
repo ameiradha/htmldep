@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { Smartphone, Tablet, Monitor, RotateCw } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { Smartphone, Tablet, Monitor, RotateCw, FileCode2 } from 'lucide-react';
 import { getDisplayDomain } from '../utils';
+import { type ProjectFileItem, bundleProjectHtml, isHtmlFile, findDefaultHtmlPath } from '../projectBundler';
 
 interface PreviewPaneProps {
-  htmlContent: string;
+  htmlContent?: string;
+  files?: ProjectFileItem[];
+  entryFile?: string;
+  activePagePath?: string;
+  onPageChange?: (path: string) => void;
   title: string;
   domainSlug?: string;
   className?: string;
@@ -12,13 +17,64 @@ interface PreviewPaneProps {
 type DeviceMode = 'desktop' | 'tablet' | 'mobile';
 
 export const PreviewPane: React.FC<PreviewPaneProps> = ({
-  htmlContent,
+  htmlContent = '',
+  files,
+  entryFile,
+  activePagePath,
+  onPageChange,
   title,
   domainSlug,
   className = ''
 }) => {
   const [device, setDevice] = useState<DeviceMode>('desktop');
   const [reloadKey, setReloadKey] = useState<number>(0);
+  const [internalPage, setInternalPage] = useState<string>(entryFile || 'index.html');
+
+  const effectiveFiles: ProjectFileItem[] = useMemo(() => {
+    if (files && files.length > 0) return files;
+    return [
+      {
+        id: 'index_html',
+        path: entryFile || 'index.html',
+        content: htmlContent,
+        mimeType: 'text/html',
+        isBinary: false,
+        sizeBytes: new Blob([htmlContent]).size,
+      },
+    ];
+  }, [files, htmlContent, entryFile]);
+
+  const htmlFiles = useMemo(
+    () => effectiveFiles.filter((f) => isHtmlFile(f.path)),
+    [effectiveFiles]
+  );
+
+  const currentPath = useMemo(() => {
+    const candidate = activePagePath || internalPage;
+    return findDefaultHtmlPath(effectiveFiles, candidate);
+  }, [activePagePath, internalPage, effectiveFiles]);
+
+  const { bundledHtml, resolvedHtmlPath } = useMemo(
+    () => bundleProjectHtml(effectiveFiles, currentPath),
+    [effectiveFiles, currentPath]
+  );
+
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'HOSTDEPLOY_NAVIGATE' && typeof event.data.path === 'string') {
+        const nextPath = event.data.path;
+        setInternalPage(nextPath);
+        onPageChange?.(nextPath);
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [onPageChange]);
+
+  const handleSelectPage = (nextPath: string) => {
+    setInternalPage(nextPath);
+    onPageChange?.(nextPath);
+  };
 
   const getContainerWidth = () => {
     switch (device) {
@@ -37,7 +93,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       {/* Top Preview Bar */}
       <div className="flex items-center justify-between px-4 py-2.5 bg-slate-900 border-b border-slate-800 gap-3 text-xs">
         {/* Device Mode Switchers */}
-        <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
+        <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 shrink-0">
           <button
             type="button"
             onClick={() => setDevice('desktop')}
@@ -79,23 +135,41 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           </button>
         </div>
 
-        {/* Browser Mock Address Bar */}
-        <div className="hidden md:flex flex-1 max-w-md items-center justify-center">
-          <div className="w-full flex items-center justify-between px-3 py-1 bg-slate-950 border border-slate-800 rounded-lg text-slate-400 font-mono text-[11px] truncate">
+        {/* Browser Mock Address Bar + Multi-HTML Page Switcher */}
+        <div className="hidden md:flex flex-1 max-w-lg items-center gap-2 justify-center min-w-0">
+          <div className="flex-1 min-w-0 flex items-center justify-between px-3 py-1 bg-slate-950 border border-slate-800 rounded-lg text-slate-400 font-mono text-[11px] truncate">
             <span className="truncate">
               https://{domainSlug ? getDisplayDomain(domainSlug) : 'preview.instant.run'}
+              {htmlFiles.length > 1 ? ` · ${resolvedHtmlPath}` : ''}
             </span>
             <span className="text-emerald-400 ml-2 text-[10px] shrink-0 font-sans">
               Pratinjau Langsung
             </span>
           </div>
+          {htmlFiles.length > 1 && (
+            <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 shrink-0">
+              <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
+              <select
+                value={resolvedHtmlPath}
+                onChange={(e) => handleSelectPage(e.target.value)}
+                className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer"
+                title="Tukar Halaman HTML"
+              >
+                {htmlFiles.map((hf) => (
+                  <option key={hf.path} value={hf.path} className="bg-slate-900 text-slate-200">
+                    {hf.path}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* Reload button */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setReloadKey(prev => prev + 1)}
+            onClick={() => setReloadKey((prev) => prev + 1)}
             className="p-1.5 text-slate-400 hover:text-slate-200 hover:bg-slate-800 rounded-lg transition"
             title="Muat semula pratinjau"
           >
@@ -110,9 +184,9 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           className={`transition-all duration-200 shadow-2xl rounded-xl overflow-hidden border border-slate-800 bg-white ${getContainerWidth()}`}
         >
           <iframe
-            key={reloadKey}
+            key={`${reloadKey}-${resolvedHtmlPath}`}
             title={title || 'Pratinjau HTML'}
-            srcDoc={htmlContent || '<div style="font-family:sans-serif;padding:2rem;text-align:center;color:#64748b;">Tiada kandungan HTML untuk dipratonton</div>'}
+            srcDoc={bundledHtml}
             allow="web-share"
             sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
             className="w-full h-full min-h-[500px] border-0 bg-white"

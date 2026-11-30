@@ -18,7 +18,8 @@ import {
   AlertCircle,
   X
 } from 'lucide-react';
-import { auth, getUserSites, deleteSite, loginWithGoogle, getAuthErrorMessage, type DeployedSite } from './firebase';
+import { auth, getUserSites, getSiteFiles, deleteSite, loginWithGoogle, getAuthErrorMessage, type DeployedSite } from './firebase';
+import { type ProjectFileItem } from './projectBundler';
 import { formatBytes, getPublicSiteUrl, getDisplayDomain, extractSlugFromLocation, getPlatformLabel } from './utils';
 import { Navbar } from './components/Navbar';
 import { SiteCard } from './components/SiteCard';
@@ -51,6 +52,8 @@ export default function App() {
 
   // Standalone Quick Preview Modal
   const [quickPreviewSite, setQuickPreviewSite] = useState<DeployedSite | null>(null);
+  const [quickPreviewFiles, setQuickPreviewFiles] = useState<ProjectFileItem[]>([]);
+  const [loadingQuickPreview, setLoadingQuickPreview] = useState(false);
 
   // Deploy guide modal & auth error banner
   const [deployGuideOpen, setDeployGuideOpen] = useState(false);
@@ -132,10 +135,35 @@ export default function App() {
     showToast(editingSite ? 'Fail HTML berjaya dikemaskini!' : 'Laman HTML berjaya dideploy!');
   };
 
+  // Load multi-file contents when quick preview opens
+  useEffect(() => {
+    if (!quickPreviewSite) {
+      setQuickPreviewFiles([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingQuickPreview(true);
+    getSiteFiles(quickPreviewSite, currentUser?.uid)
+      .then((files) => {
+        if (!cancelled) setQuickPreviewFiles(files);
+      })
+      .catch((err) => {
+        console.error('Failed to load preview files:', err);
+        if (!cancelled) setQuickPreviewFiles([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingQuickPreview(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [quickPreviewSite, currentUser?.uid]);
+
   const handleConfirmDelete = async (siteId: string) => {
+    if (!currentUser) return;
     try {
       setDeleting(true);
-      await deleteSite(siteId);
+      await deleteSite(siteId, currentUser.uid);
       setSites((prev) => prev.filter((s) => s.id !== siteId));
       setDeleteModalSite(null);
       showToast('Laman berjaya dipadam.');
@@ -497,12 +525,21 @@ export default function App() {
               </div>
             </div>
             <div className="flex-1 p-4 overflow-hidden flex flex-col">
-              <PreviewPane
-                htmlContent={quickPreviewSite.htmlContent}
-                title={quickPreviewSite.title}
-                domainSlug={quickPreviewSite.slug}
-                className="flex-1"
-              />
+              {loadingQuickPreview ? (
+                <div className="flex-1 flex flex-col items-center justify-center space-y-3 text-slate-400">
+                  <div className="w-7 h-7 border-2 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
+                  <p className="text-xs">Memuatkan fail projek...</p>
+                </div>
+              ) : (
+                <PreviewPane
+                  htmlContent={quickPreviewSite.htmlContent}
+                  files={quickPreviewFiles}
+                  entryFile={quickPreviewSite.entryFile}
+                  title={quickPreviewSite.title}
+                  domainSlug={quickPreviewSite.slug}
+                  className="flex-1"
+                />
+              )}
             </div>
           </div>
         </div>

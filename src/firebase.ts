@@ -19,10 +19,11 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
-  serverTimestamp,
-  type Timestamp
+  writeBatch,
+  serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
+import { type ProjectFileItem, findDefaultHtmlPath, makeSafeFileId, normalizeProjectPath } from './projectBundler';
 
 const resolvedFirebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
@@ -121,6 +122,8 @@ export interface DeployedSite {
   slug: string;
   title: string;
   htmlContent: string;
+  entryFile?: string;
+  fileCount?: number;
   ownerId: string;
   ownerEmail: string;
   isPublished: boolean;
@@ -176,27 +179,102 @@ export async function getSiteBySlugOrId(identifier: string): Promise<DeployedSit
   }
 }
 
+export async function getSiteFiles(site: DeployedSite, ownerId?: string): Promise<ProjectFileItem[]> {
+  const filesPath = `sites/${site.id}/files`;
+  try {
+    const q = ownerId
+      ? query(collection(db, filesPath), where('ownerId', '==', ownerId))
+      : query(collection(db, filesPath), where('isPublished', '==', true));
+    const snapshot = await getDocs(q);
+    const items: ProjectFileItem[] = [];
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data();
+      items.push({
+        id: docSnap.id,
+        path: data.path,
+        content: data.content,
+        mimeType: data.mimeType || 'text/plain',
+        isBinary: Boolean(data.isBinary),
+        sizeBytes: Number(data.sizeBytes || 0),
+      });
+    });
+
+    if (items.length > 0) {
+      return items.sort((a, b) => {
+        if (a.path === (site.entryFile || 'index.html')) return -1;
+        if (b.path === (site.entryFile || 'index.html')) return 1;
+        return a.path.localeCompare(b.path);
+      });
+    }
+
+    // Backwards compatibility for legacy single-file sites without subcollection docs
+    const fallbackPath = site.entryFile || 'index.html';
+    return [
+      {
+        id: 'index_html',
+        path: fallbackPath,
+        content: site.htmlContent || '',
+        mimeType: 'text/html',
+        isBinary: false,
+        sizeBytes: site.fileSizeBytes || new Blob([site.htmlContent || '']).size,
+      },
+    ];
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, filesPath);
+  }
+}
+
+function normalizeProjectFiles(rawFiles: ProjectFileItem[]): ProjectFileItem[] {
+  const usedIds = new Set<string>();
+  const usedPaths = new Set<string>();
+  const normalized: ProjectFileItem[] = [];
+
+  for (const file of rawFiles) {
+    const cleanPath = normalizeProjectPath(file.path);
+    if (!cleanPath || usedPaths.has(cleanPath)) continue;
+    usedPaths.add(cleanPath);
+    const safeId = file.id && /^[a-zA-Z0-9_-]+$/.test(file.id) && !usedIds.has(file.id)
+      ? (usedIds.add(file.id), file.id)
+      : makeSafeFileId(cleanPath, usedIds);
+    normalized.push({
+      ...file,
+      id: safeId,
+      path: cleanPath,
+      sizeBytes: file.sizeBytes ?? new Blob([file.content]).size,
+    });
+  }
+  return normalized;
+}
+
 export async function createSite(params: {
   slug: string;
   title: string;
-  htmlContent: string;
+  files: ProjectFileItem[];
+  entryFile?: string;
   description?: string;
   user: User;
 }): Promise<DeployedSite> {
   const docId = params.slug;
   const docPath = `sites/${docId}`;
   const now = serverTimestamp();
-  const fileSizeBytes = new Blob([params.htmlContent]).size;
+
+  const normalizedFiles = normalizeProjectFiles(params.files);
+  const resolvedEntry = findDefaultHtmlPath(normalizedFiles, params.entryFile);
+  const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
+  const entryHtmlContent = (entryItem?.content || '').slice(0, 950000);
+  const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
 
   const siteData: Record<string, any> = {
     id: docId,
     slug: params.slug,
-    title: params.title.trim() || 'Untitled Page',
-    htmlContent: params.htmlContent,
+    title: params.title.trim() || 'Untitled Project',
+    htmlContent: entryHtmlContent,
+    entryFile: resolvedEntry,
+    fileCount: normalizedFiles.length,
     ownerId: params.user.uid,
     ownerEmail: params.user.email || '',
     isPublished: true,
-    fileSizeBytes,
+    fileSizeBytes: totalBytes,
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -207,7 +285,27 @@ export async function createSite(params: {
   }
 
   try {
-    await setDoc(doc(db, 'sites', docId), siteData);
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'sites', docId), siteData);
+
+    for (const file of normalizedFiles) {
+      const fileRef = doc(db, 'sites', docId, 'files', file.id);
+      batch.set(fileRef, {
+        id: file.id,
+        siteId: docId,
+        path: file.path,
+        content: file.content,
+        mimeType: file.mimeType,
+        isBinary: file.isBinary,
+        sizeBytes: file.sizeBytes,
+        ownerId: params.user.uid,
+        isPublished: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await batch.commit();
     return {
       ...siteData,
       createdAt: new Date(),
@@ -221,19 +319,30 @@ export async function createSite(params: {
 export async function updateSite(params: {
   siteId: string;
   title: string;
-  htmlContent: string;
+  files: ProjectFileItem[];
+  entryFile?: string;
   currentVersion: number;
+  user: User;
   description?: string;
   isPublished?: boolean;
-}): Promise<void> {
+}): Promise<{ fileCount: number; fileSizeBytes: number; entryFile: string; htmlContent: string }> {
   const docPath = `sites/${params.siteId}`;
+  const filesCollectionPath = `sites/${params.siteId}/files`;
   const now = serverTimestamp();
-  const fileSizeBytes = new Blob([params.htmlContent]).size;
+
+  const normalizedFiles = normalizeProjectFiles(params.files);
+  const resolvedEntry = findDefaultHtmlPath(normalizedFiles, params.entryFile);
+  const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
+  const entryHtmlContent = (entryItem?.content || '').slice(0, 950000);
+  const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
+  const nextPublished = params.isPublished ?? true;
 
   const updatePayload: Record<string, any> = {
-    title: params.title.trim() || 'Untitled Page',
-    htmlContent: params.htmlContent,
-    fileSizeBytes,
+    title: params.title.trim() || 'Untitled Project',
+    htmlContent: entryHtmlContent,
+    entryFile: resolvedEntry,
+    fileCount: normalizedFiles.length,
+    fileSizeBytes: totalBytes,
     version: params.currentVersion + 1,
     updatedAt: now,
   };
@@ -246,16 +355,76 @@ export async function updateSite(params: {
   }
 
   try {
-    await updateDoc(doc(db, 'sites', params.siteId), updatePayload);
+    // Load existing file doc IDs so we preserve createdAt on updates and delete removed files
+    const existingSnap = await getDocs(
+      query(collection(db, filesCollectionPath), where('ownerId', '==', params.user.uid))
+    );
+    const existingIds = new Set<string>();
+    existingSnap.forEach((d) => existingIds.add(d.id));
+
+    const nextIds = new Set(normalizedFiles.map((f) => f.id));
+    const batch = writeBatch(db);
+
+    batch.update(doc(db, 'sites', params.siteId), updatePayload);
+
+    for (const file of normalizedFiles) {
+      const fileRef = doc(db, filesCollectionPath, file.id);
+      if (existingIds.has(file.id)) {
+        batch.update(fileRef, {
+          path: file.path,
+          content: file.content,
+          mimeType: file.mimeType,
+          isBinary: file.isBinary,
+          sizeBytes: file.sizeBytes,
+          isPublished: nextPublished,
+          updatedAt: now,
+        });
+      } else {
+        batch.set(fileRef, {
+          id: file.id,
+          siteId: params.siteId,
+          path: file.path,
+          content: file.content,
+          mimeType: file.mimeType,
+          isBinary: file.isBinary,
+          sizeBytes: file.sizeBytes,
+          ownerId: params.user.uid,
+          isPublished: nextPublished,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    for (const oldId of existingIds) {
+      if (!nextIds.has(oldId)) {
+        batch.delete(doc(db, filesCollectionPath, oldId));
+      }
+    }
+
+    await batch.commit();
+    return {
+      fileCount: normalizedFiles.length,
+      fileSizeBytes: totalBytes,
+      entryFile: resolvedEntry,
+      htmlContent: entryHtmlContent,
+    };
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, docPath);
   }
 }
 
-export async function deleteSite(siteId: string): Promise<void> {
+export async function deleteSite(siteId: string, ownerId: string): Promise<void> {
   const docPath = `sites/${siteId}`;
+  const filesCollectionPath = `sites/${siteId}/files`;
   try {
-    await deleteDoc(doc(db, 'sites', siteId));
+    const existingSnap = await getDocs(
+      query(collection(db, filesCollectionPath), where('ownerId', '==', ownerId))
+    );
+    const batch = writeBatch(db);
+    existingSnap.forEach((d) => batch.delete(d.ref));
+    batch.delete(doc(db, 'sites', siteId));
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, docPath);
   }

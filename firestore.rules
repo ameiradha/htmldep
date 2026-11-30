@@ -30,13 +30,16 @@ service cloud.firestore {
         'isPublished', 'fileSizeBytes', 'version', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'id', 'slug', 'title', 'htmlContent', 'ownerId', 'ownerEmail',
-        'isPublished', 'fileSizeBytes', 'version', 'description', 'createdAt', 'updatedAt'
+        'id', 'slug', 'title', 'htmlContent', 'entryFile', 'fileCount',
+        'ownerId', 'ownerEmail', 'isPublished', 'fileSizeBytes', 'version',
+        'description', 'createdAt', 'updatedAt'
       ]) &&
       data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 64 &&
       data.slug.matches('^[a-z0-9-]+$') &&
       data.title is string && data.title.size() > 0 && data.title.size() <= 120 &&
       data.htmlContent is string && data.htmlContent.size() <= 1048576 &&
+      (!('entryFile' in data) || (data.entryFile is string && data.entryFile.size() > 0 && data.entryFile.size() <= 255)) &&
+      (!('fileCount' in data) || (data.fileCount is number && data.fileCount >= 1 && data.fileCount <= 100)) &&
       data.ownerId is string && data.ownerId == request.auth.uid &&
       data.ownerEmail is string && data.ownerEmail.size() <= 120 &&
       data.isPublished is bool &&
@@ -45,16 +48,36 @@ service cloud.firestore {
       (!('description' in data) || (data.description is string && data.description.size() <= 300));
     }
 
+    function isValidSiteFile(data, siteId) {
+      return data.keys().hasAll([
+        'siteId', 'path', 'content', 'mimeType', 'isBinary',
+        'sizeBytes', 'ownerId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'siteId', 'path', 'content', 'mimeType', 'isBinary',
+        'sizeBytes', 'ownerId', 'isPublished', 'createdAt', 'updatedAt'
+      ]) &&
+      (!('id' in data) || isValidId(data.id)) &&
+      data.siteId is string && data.siteId == siteId &&
+      data.path is string && data.path.size() > 0 && data.path.size() <= 255 &&
+      data.content is string && data.content.size() <= 950000 &&
+      data.mimeType is string && data.mimeType.size() > 0 && data.mimeType.size() <= 100 &&
+      data.isBinary is bool &&
+      data.sizeBytes is number && data.sizeBytes >= 0 &&
+      data.ownerId is string && data.ownerId == request.auth.uid &&
+      data.isPublished is bool;
+    }
+
     match /sites/{siteId} {
       // 1. Single document read:
-      // Instant public access for published HTML sites, or owner can view their own site
+      // Instant public access for published sites, or owner can view their own site
       allow get: if isValidId(siteId) && (
         resource.data.isPublished == true ||
         (isSignedIn() && resource.data.ownerId == request.auth.uid)
       );
 
       // 2. List query:
-      // Strictly secured to owner only! Users cannot see or list other users' HTML projects.
+      // Strictly secured to owner only! Users cannot see or list other users' projects.
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
       // 3. Create site:
@@ -67,7 +90,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       // 4. Update site:
-      // Preserves URL slug, ownerId, createdAt while updating htmlContent, version, updatedAt
+      // Preserves URL slug, ownerId, createdAt while updating project files metadata, version, updatedAt
       allow update: if isSignedIn() &&
         isValidId(siteId) &&
         isValidSite(incoming()) &&
@@ -77,7 +100,8 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'title', 'htmlContent', 'isPublished', 'fileSizeBytes', 'version', 'description', 'updatedAt'
+          'title', 'htmlContent', 'entryFile', 'fileCount', 'isPublished',
+          'fileSizeBytes', 'version', 'description', 'updatedAt'
         ]);
 
       // 5. Delete site:
@@ -85,6 +109,46 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
         isValidId(siteId) &&
         existing().ownerId == request.auth.uid;
+
+      // Subcollection for multi-file and multi-HTML project assets
+      match /files/{fileId} {
+        allow get: if isValidId(siteId) && isValidId(fileId) && (
+          get(/databases/$(database)/documents/sites/$(siteId)).data.isPublished == true ||
+          (isSignedIn() && get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid)
+        );
+
+        // Query-enforced list without get() calls
+        allow list: if resource.data.isPublished == true ||
+          (isSignedIn() && resource.data.ownerId == request.auth.uid);
+
+        allow create: if isSignedIn() &&
+          isValidId(siteId) &&
+          isValidId(fileId) &&
+          isValidSiteFile(incoming(), siteId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          getAfter(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid;
+
+        allow update: if isSignedIn() &&
+          isValidId(siteId) &&
+          isValidId(fileId) &&
+          isValidSiteFile(incoming(), siteId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().siteId == existing().siteId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'path', 'content', 'mimeType', 'isBinary', 'sizeBytes', 'isPublished', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn() &&
+          isValidId(siteId) &&
+          isValidId(fileId) &&
+          existing().ownerId == request.auth.uid &&
+          get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid;
+      }
     }
 
     // Test connection doc path

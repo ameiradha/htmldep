@@ -127,9 +127,140 @@ export interface HtmlTemplate {
   description: string;
   category: string;
   html: string;
+  files?: Array<{ path: string; content: string; mimeType: string }>;
 }
 
 export const STARTER_TEMPLATES: HtmlTemplate[] = [
+  {
+    id: 'multipage',
+    name: 'Projek Multi-Fail (HTML + CSS + JS)',
+    description: 'Projek lengkap dengan 2 halaman HTML, fail CSS berasingan, dan skrip JS.',
+    category: 'Multi-Fail',
+    html: '',
+    files: [
+      {
+        path: 'index.html',
+        mimeType: 'text/html',
+        content: `<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Projek Multi-Halaman Saya</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <span class="brand">StudioKita</span>
+    <div class="nav-links">
+      <a href="index.html" class="active">Utama</a>
+      <a href="tentang.html">Tentang Kami</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Selamat Datang ke Laman Multi-Fail</h1>
+      <p>Projek ini menggabungkan beberapa fail HTML, CSS (<code>css/style.css</code>), dan JavaScript (<code>js/app.js</code>) dalam satu pautan awam.</p>
+      <div class="actions">
+        <a href="tentang.html" class="btn primary">Pergi ke Halaman Tentang →</a>
+        <button id="demoBtn" class="btn secondary">Uji Skrip JS</button>
+      </div>
+      <p id="jsOutput" class="output"></p>
+    </section>
+  </main>
+
+  <script src="js/app.js"></script>
+</body>
+</html>`
+      },
+      {
+        path: 'tentang.html',
+        mimeType: 'text/html',
+        content: `<!DOCTYPE html>
+<html lang="ms">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tentang Kami - StudioKita</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <nav class="navbar">
+    <span class="brand">StudioKita</span>
+    <div class="nav-links">
+      <a href="index.html">Utama</a>
+      <a href="tentang.html" class="active">Tentang Kami</a>
+    </div>
+  </nav>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Halaman Kedua (tentang.html)</h1>
+      <p>Navigasi antara halaman HTML berfungsi secara langsung menggunakan pautan relatif biasa seperti <code>&lt;a href="index.html"&gt;</code>.</p>
+      <div class="actions">
+        <a href="index.html" class="btn primary">← Kembali ke Halaman Utama</a>
+      </div>
+    </section>
+  </main>
+</body>
+</html>`
+      },
+      {
+        path: 'css/style.css',
+        mimeType: 'text/css',
+        content: `* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #0f172a;
+  color: #f8fafc;
+  min-height: 100vh;
+}
+.navbar {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #1e293b;
+}
+.brand { font-weight: 700; font-size: 1.125rem; color: #818cf8; }
+.nav-links { display: flex; gap: 1.25rem; }
+.nav-links a { color: #94a3b8; text-decoration: none; font-size: 0.9rem; font-weight: 500; }
+.nav-links a.active, .nav-links a:hover { color: #ffffff; }
+.container { max-width: 900px; margin: 0 auto; padding: 4rem 1.5rem; }
+.hero h1 { font-size: 2.25rem; margin-bottom: 1rem; }
+.hero p { color: #94a3b8; line-height: 1.6; max-width: 60ch; }
+.actions { display: flex; gap: 1rem; margin-top: 2rem; flex-wrap: wrap; }
+.btn {
+  padding: 0.75rem 1.25rem;
+  border-radius: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  border: none;
+}
+.btn.primary { background: #4f46e5; color: #fff; }
+.btn.secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+.output { margin-top: 1.25rem; color: #34d399; font-weight: 600; }`
+      },
+      {
+        path: 'js/app.js',
+        mimeType: 'application/javascript',
+        content: `document.addEventListener('DOMContentLoaded', function () {
+  var btn = document.getElementById('demoBtn');
+  var out = document.getElementById('jsOutput');
+  if (btn && out) {
+    btn.addEventListener('click', function () {
+      out.textContent = 'Fail js/app.js berjaya dimuatkan dan dijalankan!';
+    });
+  }
+});`
+      }
+    ]
+  },
   {
     id: 'portfolio',
     name: 'Portfolio Moden & Resume',

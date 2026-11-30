@@ -2,12 +2,12 @@
   "entities": {
     "Site": {
       "title": "Site",
-      "description": "An HTML project deployed by a user for instant public hosting",
+      "description": "An HTML or multi-file web project deployed by a user for instant public hosting",
       "type": "object",
       "properties": {
         "id": {
           "type": "string",
-          "description": "Unique identifier of the deployed HTML site"
+          "description": "Unique identifier of the deployed site"
         },
         "slug": {
           "type": "string",
@@ -17,17 +17,26 @@
         },
         "title": {
           "type": "string",
-          "description": "Display title of the HTML page",
+          "description": "Display title of the project",
           "maxLength": 120
         },
         "htmlContent": {
           "type": "string",
-          "description": "The raw HTML file contents",
+          "description": "The entry HTML file contents (for fast fallback and single-file compatibility)",
           "maxLength": 1048576
+        },
+        "entryFile": {
+          "type": "string",
+          "description": "Relative path of the primary entry HTML file (e.g. index.html)",
+          "maxLength": 255
+        },
+        "fileCount": {
+          "type": "number",
+          "description": "Total number of files in the project"
         },
         "ownerId": {
           "type": "string",
-          "description": "Firebase Auth UID of the Google account who owns this HTML deploy"
+          "description": "Firebase Auth UID of the Google account who owns this deploy"
         },
         "ownerEmail": {
           "type": "string",
@@ -36,11 +45,11 @@
         },
         "isPublished": {
           "type": "boolean",
-          "description": "Whether the HTML file is publicly accessible"
+          "description": "Whether the project is publicly accessible"
         },
         "fileSizeBytes": {
           "type": "number",
-          "description": "Size in bytes of the HTML content"
+          "description": "Total size in bytes across all project files"
         },
         "version": {
           "type": "number",
@@ -74,12 +83,86 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SiteFile": {
+      "title": "SiteFile",
+      "description": "An individual file (HTML, CSS, JS, JSON, image, or asset) belonging to a deployed site project",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Deterministic or unique file document ID",
+          "maxLength": 128
+        },
+        "siteId": {
+          "type": "string",
+          "description": "Parent site document ID",
+          "maxLength": 64
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative file path within the project (e.g. index.html, css/style.css)",
+          "maxLength": 255
+        },
+        "content": {
+          "type": "string",
+          "description": "Raw text content or base64 data URL for binary assets",
+          "maxLength": 950000
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the file",
+          "maxLength": 100
+        },
+        "isBinary": {
+          "type": "boolean",
+          "description": "Whether content is stored as a base64 data URL"
+        },
+        "sizeBytes": {
+          "type": "number",
+          "description": "Size of this file in bytes"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner"
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Mirrors parent site publication state for secure list queries"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last updated timestamp"
+        }
+      },
+      "required": [
+        "siteId",
+        "path",
+        "content",
+        "mimeType",
+        "isBinary",
+        "sizeBytes",
+        "ownerId",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/sites/{siteId}": {
       "schema": "Site",
-      "description": "Stores user HTML deployments indexed by siteId or slug with strict owner access and instant public read if published"
+      "description": "Stores user HTML/multi-file deployments indexed by siteId/slug with strict owner access and instant public read if published"
+    },
+    "/sites/{siteId}/files/{fileId}": {
+      "schema": "SiteFile",
+      "description": "Stores individual files (multiple HTML, CSS, JS, images, assets) belonging to a site project"
     }
   }
 }
