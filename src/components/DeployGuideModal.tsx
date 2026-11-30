@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X, Copy, Check, ExternalLink, Server, ShieldAlert, Globe, HardDrive } from 'lucide-react';
-import { firebaseProjectId, driveOAuthProjectId } from '../firebase';
+import { X, Copy, Check, ExternalLink, Server, ShieldAlert, Globe } from 'lucide-react';
+import { firebaseProjectId } from '../firebase';
 
 interface DeployGuideModalProps {
   isOpen: boolean;
@@ -17,7 +17,6 @@ export const DeployGuideModal: React.FC<DeployGuideModalProps> = ({
 
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
   const firebaseAuthConsoleUrl = `https://console.firebase.google.com/project/${firebaseProjectId}/authentication/settings`;
-  const driveAuthConsoleUrl = `https://console.firebase.google.com/project/${driveOAuthProjectId}/authentication/settings`;
 
   const handleCopyHost = () => {
     navigator.clipboard.writeText(currentHost);
@@ -36,7 +35,7 @@ export const DeployGuideModal: React.FC<DeployGuideModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-white">Panduan Deploy Vercel, Netlify & Firebase</h3>
-              <p className="text-xs text-slate-400">Konfigurasi sedia ada + storan Google Drive masing-masing</p>
+              <p className="text-xs text-slate-400">Konfigurasi sedia ada untuk hos percuma di mana-mana platform</p>
             </div>
           </div>
           <button
@@ -50,12 +49,11 @@ export const DeployGuideModal: React.FC<DeployGuideModalProps> = ({
         {/* Body */}
         <div className="p-6 overflow-y-auto space-y-5 text-xs text-slate-300 leading-relaxed">
           <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 space-y-1.5">
-            <div className="font-bold text-emerald-300 flex items-center gap-1.5">
-              <HardDrive className="w-4 h-4" />
-              Tiada Environment Variable Diperlukan + Fail di Google Drive Masing-masing
+            <div className="font-bold text-emerald-300">
+              Tiada Environment Variable Diperlukan!
             </div>
             <p className="text-slate-300">
-              Anda <strong>tidak perlu</strong> mengisi apa-apa Environment Variable di Vercel atau Netlify. Semua fail pengguna disimpan terus ke dalam akaun Google Drive masing-masing tanpa had saiz pangkalan data.
+              Anda <strong>tidak perlu</strong> mengisi apa-apa Environment Variable di Vercel atau Netlify. Semua tetapan Firebase sudah terbina siap di dalam projek ini (<code className="text-emerald-200">firebase-applet-config.json</code>). Anda hanya perlu deploy terus.
             </p>
           </div>
 
@@ -72,10 +70,10 @@ export const DeployGuideModal: React.FC<DeployGuideModalProps> = ({
           <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
             <div className="font-bold text-amber-300 flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-amber-400" />
-              2. Tambah Domain Baharu Selepas Deploy (Untuk Google Login & Drive)
+              2. Satu Langkah Sahaja Selepas Deploy (Untuk Google Login)
             </div>
             <p className="text-slate-400">
-              Jika anda deploy ke domain baharu di Vercel atau Netlify (contoh: <code className="text-slate-200">projek.vercel.app</code>), tambah domain tersebut ke senarai <strong>Authorized domains</strong> dalam Firebase Authentication untuk projek pangkalan data dan projek Google Drive OAuth:
+              Selepas anda deploy ke Vercel atau Netlify, anda hanya perlu tambah alamat laman web baharu anda (contoh: <code className="text-slate-200">projek.vercel.app</code>) ke senarai <strong>Authorized domains</strong> dalam Firebase Authentication supaya butang Log Masuk Google berfungsi.
             </p>
 
             <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-lg p-2 font-mono text-indigo-300">
@@ -90,32 +88,21 @@ export const DeployGuideModal: React.FC<DeployGuideModalProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 pt-1">
-              <a
-                href={driveAuthConsoleUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-semibold"
-              >
-                <span>Authorized Domains (Google Drive OAuth)</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-              <a
-                href={firebaseAuthConsoleUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-cyan-400 hover:text-cyan-300 font-semibold"
-              >
-                <span>Authorized Domains (Firebase Utama)</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
+            <a
+              href={firebaseAuthConsoleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 text-indigo-400 hover:text-indigo-300 font-semibold"
+            >
+              <span>Buka Tetapan Authorized Domains Firebase</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
             <div className="font-bold text-white">3. Format Pautan Rawak Anda</div>
             <p className="text-slate-400">
-              Setiap projek atau fail yang anda deploy akan mendapat URL unik secara automatik seperti <code className="text-emerald-300">https://app-anda.vercel.app/s/swift-falcon-842</code> atau <code className="text-emerald-300">https://app-anda.netlify.app/s/swift-falcon-842</code> tanpa perlu sebarang tetapan tambahan.
+              Setiap fail HTML yang anda deploy akan mendapat URL unik secara automatik seperti <code className="text-emerald-300">https://app-anda.vercel.app/s/swift-falcon-842</code> atau <code className="text-emerald-300">https://app-anda.netlify.app/s/swift-falcon-842</code> tanpa perlu sebarang tetapan tambahan.
             </p>
           </div>
         </div>

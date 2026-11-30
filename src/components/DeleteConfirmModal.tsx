@@ -28,9 +28,9 @@ export const DeleteConfirmModal: React.FC<DeleteConfirmModalProps> = ({
         </div>
 
         <div className="text-center space-y-2">
-          <h3 className="text-base font-bold text-white">Padam Projek & Fail Google Drive Ini?</h3>
+          <h3 className="text-base font-bold text-white">Padam Projek / Fail Ini?</h3>
           <p className="text-xs text-slate-400 leading-relaxed">
-            Adakah anda pasti mahu memadam <span className="font-semibold text-slate-200">"{site.title}"</span>? Folder dan fail projek ini di Google Drive anda juga akan dipadam serta pautan domain awam <span className="font-mono text-rose-400 break-all">{getDisplayDomain(site.slug)}</span> tidak lagi boleh diakses.
+            Adakah anda pasti mahu memadam <span className="font-semibold text-slate-200">"{site.title}"</span>? Pautan domain awam <span className="font-mono text-rose-400 break-all">{getDisplayDomain(site.slug)}</span> tidak lagi boleh diakses. Tindakan ini tidak boleh dipulihkan.
           </p>
         </div>
 

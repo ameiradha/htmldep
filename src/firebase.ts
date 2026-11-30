@@ -1,16 +1,14 @@
-import { initializeApp, getApps, getApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
-  signInWithCredential,
-  signOut as firebaseSignOut,
-  onAuthStateChanged,
-  type User
+import { initializeApp } from 'firebase/app';
+import { 
+  getAuth, 
+  GoogleAuthProvider, 
+  signInWithPopup, 
+  signOut as firebaseSignOut, 
+  type User 
 } from 'firebase/auth';
-import {
-  getFirestore,
-  doc,
+import { 
+  getFirestore, 
+  doc, 
   getDocFromServer,
   collection,
   query,
@@ -22,22 +20,7 @@ import {
   type WriteBatch
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import {
-  type ProjectFileItem,
-  findDefaultEntryPath,
-  isHtmlFile,
-  makeSafeFileId,
-  normalizeProjectPath
-} from './projectBundler';
-import {
-  DRIVE_SCOPE,
-  DRIVE_OAUTH_FIREBASE_CONFIG,
-  ensureProjectDriveFolder,
-  uploadOrUpdateDriveFile,
-  deleteDriveFile,
-  deleteDriveFolder,
-  fetchDriveFileAsContent
-} from './driveStorage';
+import { type ProjectFileItem, findDefaultEntryPath, isHtmlFile, makeSafeFileId, normalizeProjectPath } from './projectBundler';
 
 const resolvedFirebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
@@ -50,72 +33,13 @@ const resolvedFirebaseConfig = {
 };
 
 export const firebaseProjectId = resolvedFirebaseConfig.projectId;
-export const driveOAuthProjectId = DRIVE_OAUTH_FIREBASE_CONFIG.projectId;
 
-const app = getApps().some((a) => a.name === '[DEFAULT]') ? getApp() : initializeApp(resolvedFirebaseConfig);
+const app = initializeApp(resolvedFirebaseConfig);
 // CRITICAL: The app will break without specifying firestoreDatabaseId
 export const db = getFirestore(app, resolvedFirebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-// Secondary Firebase app instance exclusively for Google Drive OAuth (drive.file scope)
-const driveOAuthApp = getApps().some((a) => a.name === 'drive-oauth')
-  ? getApp('drive-oauth')
-  : initializeApp(DRIVE_OAUTH_FIREBASE_CONFIG, 'drive-oauth');
-export const driveAuth = getAuth(driveOAuthApp);
-
-function createDriveProvider(loginHint?: string | null, forceConsent = false): GoogleAuthProvider {
-  const provider = new GoogleAuthProvider();
-  provider.addScope(DRIVE_SCOPE);
-  const params: Record<string, string> = {};
-  if (loginHint) {
-    params.login_hint = loginHint;
-  } else {
-    params.prompt = 'select_account';
-  }
-  if (forceConsent) {
-    params.prompt = 'consent';
-  }
-  if (Object.keys(params).length > 0) {
-    provider.setCustomParameters(params);
-  }
-  return provider;
-}
-
-// Strict in-memory OAuth access token cache (never persisted to localStorage/sessionStorage)
-let cachedDriveAccessToken: string | null = null;
-const driveTokenListeners = new Set<(connected: boolean) => void>();
-
-function setCachedDriveAccessToken(token: string | null): void {
-  cachedDriveAccessToken = token;
-  const connected = Boolean(token);
-  driveTokenListeners.forEach((listener) => {
-    try {
-      listener(connected);
-    } catch {
-      // Ignore listener errors
-    }
-  });
-}
-
-export function getDriveAccessToken(): string | null {
-  return cachedDriveAccessToken;
-}
-
-export function subscribeDriveTokenChange(listener: (connected: boolean) => void): () => void {
-  driveTokenListeners.add(listener);
-  return () => {
-    driveTokenListeners.delete(listener);
-  };
-}
-
-// Clear in-memory Drive OAuth token automatically when user signs out
-onAuthStateChanged(auth, (user) => {
-  if (!user) {
-    setCachedDriveAccessToken(null);
-  }
-});
 
 export function getAuthErrorMessage(error: unknown): string {
   const code = (error as { code?: string })?.code || '';
@@ -127,7 +51,7 @@ export function getAuthErrorMessage(error: unknown): string {
     return 'Tetingkap log masuk Google ditutup sebelum selesai.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Tetingkap pop-up disekat oleh pelayar anda. Sila benarkan pop-up untuk log masuk & menyambung Google Drive.';
+    return 'Tetingkap pop-up disekat oleh pelayar anda. Sila benarkan pop-up untuk log masuk dengan Google.';
   }
   return error instanceof Error ? error.message : 'Gagal log masuk dengan Google. Sila cuba lagi.';
 }
@@ -207,53 +131,37 @@ export interface DeployedSite {
   updatedAt: any;
 }
 
-// Single-popup Google Sign-In that authenticates both Drive OAuth and primary Firestore Auth
+// Authentication Helpers
 export async function loginWithGoogle(): Promise<User> {
-  const provider = createDriveProvider(null, false);
-  const result = await signInWithPopup(driveAuth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-
-  if (credential?.accessToken) {
-    setCachedDriveAccessToken(credential.accessToken);
-  }
-
-  if (credential?.idToken) {
-    const primaryCredential = GoogleAuthProvider.credential(
-      credential.idToken,
-      credential.accessToken || undefined
-    );
-    const primaryResult = await signInWithCredential(auth, primaryCredential);
-    return primaryResult.user;
-  }
-
-  // Fallback if idToken is unavailable
-  const fallbackResult = await signInWithPopup(auth, googleProvider);
-  return fallbackResult.user;
-}
-
-export async function connectGoogleDrive(forceConsent = false): Promise<string> {
-  const hint = auth.currentUser?.email || null;
-  const provider = createDriveProvider(hint, forceConsent);
-  const result = await signInWithPopup(driveAuth, provider);
-  const credential = GoogleAuthProvider.credentialFromResult(result);
-
-  if (!credential?.accessToken) {
-    throw new Error('Kebenaran akses Google Drive tidak diterima. Sila cuba lagi dan benarkan akses Google Drive.');
-  }
-
-  setCachedDriveAccessToken(credential.accessToken);
-  return credential.accessToken;
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
 }
 
 export async function logout(): Promise<void> {
-  setCachedDriveAccessToken(null);
-  await Promise.allSettled([firebaseSignOut(auth), firebaseSignOut(driveAuth)]);
+  await firebaseSignOut(auth);
 }
 
-// Batch helper for Firestore metadata writes
+// Chunking & Batching Helpers (supports unlimited file sizes across Firestore documents)
+const INLINE_MAX_BYTES = 700_000;
+const BINARY_CHUNK_CHARS = 700_000;
+const TEXT_CHUNK_CHARS = 220_000; // Guarantees <= 880KB UTF-8 bytes even with 4-byte Unicode chars
 const MAX_BATCH_OPS = 350;
-const MAX_BATCH_BYTES = 3_000_000;
-const EAGER_BINARY_PREVIEW_BYTES = 5_000_000;
+const MAX_BATCH_BYTES = 3_000_000; // Well under Firestore's 10 MiB WriteBatch RPC limit
+
+function prepareFileChunks(file: ProjectFileItem): { inlineContent: string; chunks: string[] } {
+  const content = file.content || '';
+  const byteLen = new Blob([content]).size;
+  if (byteLen <= INLINE_MAX_BYTES && content.length <= INLINE_MAX_BYTES) {
+    return { inlineContent: content, chunks: [] };
+  }
+
+  const chunkSize = file.isBinary ? BINARY_CHUNK_CHARS : TEXT_CHUNK_CHARS;
+  const chunks: string[] = [];
+  for (let i = 0; i < content.length; i += chunkSize) {
+    chunks.push(content.slice(i, i + chunkSize));
+  }
+  return { inlineContent: '', chunks };
+}
 
 interface QueuedBatchOp {
   approxBytes: number;
@@ -339,42 +247,13 @@ export async function getSiteFiles(site: DeployedSite, ownerId?: string): Promis
 
     const rawDocs = snapshot.docs;
     if (rawDocs.length > 0) {
-      const token = getDriveAccessToken();
       const items = await Promise.all(
         rawDocs.map(async (docSnap) => {
           const data = docSnap.data();
           const chunkCount = Number(data.chunkCount || 0);
           let content = data.content || '';
-          let rawBlob: Blob | undefined;
 
-          const baseItem: ProjectFileItem = {
-            id: docSnap.id,
-            path: data.path,
-            content,
-            mimeType: data.mimeType || 'application/octet-stream',
-            isBinary: Boolean(data.isBinary),
-            sizeBytes: Number(data.sizeBytes || 0),
-            storageProvider: data.storageProvider || (data.driveFileId ? 'google-drive' : 'firestore'),
-            driveFileId: data.driveFileId,
-            driveFolderId: data.driveFolderId,
-            driveWebViewLink: data.driveWebViewLink,
-            driveWebContentLink: data.driveWebContentLink,
-          };
-
-          if (baseItem.driveFileId) {
-            // Eagerly fetch text files and <= 5MB binaries; leave large binaries for lazy-loading in UniversalFileViewer
-            const shouldEagerFetch = !baseItem.isBinary || baseItem.sizeBytes <= EAGER_BINARY_PREVIEW_BYTES;
-            if (shouldEagerFetch) {
-              try {
-                const fetched = await fetchDriveFileAsContent(baseItem, token);
-                content = fetched.content;
-                rawBlob = fetched.rawBlob;
-              } catch (err) {
-                console.warn(`Could not eagerly fetch Drive file "${baseItem.path}":`, err);
-              }
-            }
-          } else if (chunkCount > 0) {
-            // Legacy Firestore chunked files fallback
+          if (chunkCount > 0) {
             const chunksPath = `${filesPath}/${docSnap.id}/chunks`;
             const cq = ownerId
               ? query(collection(db, chunksPath), where('ownerId', '==', ownerId))
@@ -390,9 +269,12 @@ export async function getSiteFiles(site: DeployedSite, ownerId?: string): Promis
           }
 
           return {
-            ...baseItem,
+            id: docSnap.id,
+            path: data.path,
             content,
-            rawBlob,
+            mimeType: data.mimeType || 'application/octet-stream',
+            isBinary: Boolean(data.isBinary),
+            sizeBytes: Number(data.sizeBytes || 0),
           } as ProjectFileItem;
         })
       );
@@ -437,7 +319,7 @@ function normalizeProjectFiles(rawFiles: ProjectFileItem[]): ProjectFileItem[] {
       id: safeId,
       path: cleanPath,
       mimeType: (file.mimeType || 'application/octet-stream').slice(0, 100),
-      sizeBytes: file.sizeBytes ?? (file.rawBlob ? file.rawBlob.size : new Blob([file.content || '']).size),
+      sizeBytes: file.sizeBytes ?? new Blob([file.content]).size,
     });
   }
   return normalized;
@@ -450,14 +332,8 @@ export async function createSite(params: {
   entryFile?: string;
   description?: string;
   user: User;
-  driveAccessToken?: string;
   onProgress?: (percent: number) => void;
 }): Promise<DeployedSite> {
-  const accessToken = params.driveAccessToken || getDriveAccessToken();
-  if (!accessToken) {
-    throw new Error('Sila sambungkan akaun Google Drive anda terlebih dahulu sebelum mendeploy fail.');
-  }
-
   const docId = params.slug;
   const docPath = `sites/${docId}`;
   const now = serverTimestamp();
@@ -465,52 +341,10 @@ export async function createSite(params: {
   const normalizedFiles = normalizeProjectFiles(params.files);
   const resolvedEntry = findDefaultEntryPath(normalizedFiles, params.entryFile);
   const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
-  const rawEntryHtml =
-    entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path) ? (entryItem.content || '') : '';
-  // Store lightweight fallback snippet only if <= 200KB so Firestore stays ultra-lean
-  const entryHtmlContent = rawEntryHtml.length <= 200_000 ? rawEntryHtml : '';
+  const entryHtmlContent = entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path)
+    ? (entryItem.content || '').slice(0, 700_000)
+    : '';
   const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
-
-  params.onProgress?.(5);
-
-  let folderId = '';
-  const uploadedMeta: Array<{
-    file: ProjectFileItem;
-    driveFileId: string;
-    driveWebViewLink: string;
-    driveWebContentLink: string;
-    sizeBytes: number;
-  }> = [];
-
-  try {
-    folderId = await ensureProjectDriveFolder(accessToken, params.slug, params.title);
-
-    for (let i = 0; i < normalizedFiles.length; i++) {
-      const file = normalizedFiles[i];
-      const uploaded = await uploadOrUpdateDriveFile({
-        accessToken,
-        folderId,
-        file,
-        isPublished: true,
-      });
-      uploadedMeta.push({
-        file,
-        driveFileId: uploaded.driveFileId,
-        driveWebViewLink: uploaded.driveWebViewLink,
-        driveWebContentLink: uploaded.driveWebContentLink,
-        sizeBytes: uploaded.sizeBytes || file.sizeBytes,
-      });
-      const pct = 10 + Math.round(((i + 1) / normalizedFiles.length) * 75);
-      params.onProgress?.(Math.min(85, pct));
-    }
-  } catch (driveErr: any) {
-    if (driveErr instanceof Error && driveErr.message.includes('Sesi kebenaran Google Drive telah tamat')) {
-      setCachedDriveAccessToken(null);
-    }
-    throw driveErr;
-  }
-
-  const verifiedTotalBytes = uploadedMeta.reduce((sum, m) => sum + (m.sizeBytes || 0), 0) || totalBytes;
 
   const siteData: Record<string, any> = {
     id: docId,
@@ -522,7 +356,7 @@ export async function createSite(params: {
     ownerId: params.user.uid,
     ownerEmail: params.user.email || '',
     isPublished: true,
-    fileSizeBytes: verifiedTotalBytes,
+    fileSizeBytes: totalBytes,
     version: 1,
     createdAt: now,
     updatedAt: now,
@@ -540,39 +374,51 @@ export async function createSite(params: {
       },
     ];
 
-    for (const meta of uploadedMeta) {
-      const file = meta.file;
+    for (const file of normalizedFiles) {
+      const { inlineContent, chunks } = prepareFileChunks(file);
       const fileRef = doc(db, 'sites', docId, 'files', file.id);
 
       ops.push({
-        approxBytes: 1024,
+        approxBytes: inlineContent.length + 512,
         apply: (batch) =>
           batch.set(fileRef, {
             id: file.id,
             siteId: docId,
             path: file.path,
-            content: '',
-            chunkCount: 0,
-            storageProvider: 'google-drive',
-            driveFileId: meta.driveFileId.slice(0, 128),
-            driveFolderId: folderId.slice(0, 128),
-            driveWebViewLink: meta.driveWebViewLink.slice(0, 500),
-            driveWebContentLink: meta.driveWebContentLink.slice(0, 500),
+            content: inlineContent,
+            chunkCount: chunks.length,
             mimeType: file.mimeType,
             isBinary: file.isBinary,
-            sizeBytes: meta.sizeBytes,
+            sizeBytes: file.sizeBytes,
             ownerId: params.user.uid,
             isPublished: true,
             createdAt: now,
             updatedAt: now,
           }),
       });
+
+      chunks.forEach((chunkData, idx) => {
+        const chunkId = `chunk_${idx}`;
+        const chunkRef = doc(db, 'sites', docId, 'files', file.id, 'chunks', chunkId);
+        ops.push({
+          approxBytes: chunkData.length + 512,
+          apply: (batch) =>
+            batch.set(chunkRef, {
+              id: chunkId,
+              siteId: docId,
+              fileId: file.id,
+              index: idx,
+              data: chunkData,
+              ownerId: params.user.uid,
+              isPublished: true,
+              createdAt: now,
+              updatedAt: now,
+            }),
+        });
+      });
     }
 
-    await commitOperationsInBatches(ops, (batchPct) => {
-      params.onProgress?.(Math.min(100, 85 + Math.round(batchPct * 0.15)));
-    });
-
+    await commitOperationsInBatches(ops, params.onProgress);
     return {
       ...siteData,
       createdAt: new Date(),
@@ -592,14 +438,8 @@ export async function updateSite(params: {
   user: User;
   description?: string;
   isPublished?: boolean;
-  driveAccessToken?: string;
   onProgress?: (percent: number) => void;
 }): Promise<{ fileCount: number; fileSizeBytes: number; entryFile: string; htmlContent: string }> {
-  const accessToken = params.driveAccessToken || getDriveAccessToken();
-  if (!accessToken) {
-    throw new Error('Sila sambungkan akaun Google Drive anda terlebih dahulu sebelum mengemaskini fail.');
-  }
-
   const docPath = `sites/${params.siteId}`;
   const filesCollectionPath = `sites/${params.siteId}/files`;
   const now = serverTimestamp();
@@ -607,122 +447,11 @@ export async function updateSite(params: {
   const normalizedFiles = normalizeProjectFiles(params.files);
   const resolvedEntry = findDefaultEntryPath(normalizedFiles, params.entryFile);
   const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
-  const rawEntryHtml =
-    entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path) ? (entryItem.content || '') : '';
-  const entryHtmlContent = rawEntryHtml.length <= 200_000 ? rawEntryHtml : '';
+  const entryHtmlContent = entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path)
+    ? (entryItem.content || '').slice(0, 700_000)
+    : '';
+  const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
   const nextPublished = params.isPublished ?? true;
-
-  let existingSnap;
-  try {
-    existingSnap = await getDocs(
-      query(collection(db, filesCollectionPath), where('ownerId', '==', params.user.uid))
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, filesCollectionPath);
-  }
-
-  const existingFileMap = new Map<
-    string,
-    {
-      chunkCount: number;
-      driveFileId?: string;
-      driveFolderId?: string;
-      driveWebViewLink?: string;
-      driveWebContentLink?: string;
-      sizeBytes?: number;
-    }
-  >();
-  let existingFolderId = '';
-
-  existingSnap.forEach((d) => {
-    const data = d.data();
-    if (data.driveFolderId && !existingFolderId) {
-      existingFolderId = data.driveFolderId;
-    }
-    existingFileMap.set(d.id, {
-      chunkCount: Number(data.chunkCount || 0),
-      driveFileId: data.driveFileId,
-      driveFolderId: data.driveFolderId,
-      driveWebViewLink: data.driveWebViewLink,
-      driveWebContentLink: data.driveWebContentLink,
-      sizeBytes: Number(data.sizeBytes || 0),
-    });
-  });
-
-  params.onProgress?.(5);
-
-  let folderId = existingFolderId;
-  const processedFiles: Array<{
-    file: ProjectFileItem;
-    driveFileId: string;
-    driveWebViewLink: string;
-    driveWebContentLink: string;
-    sizeBytes: number;
-  }> = [];
-
-  try {
-    if (!folderId) {
-      folderId = await ensureProjectDriveFolder(accessToken, params.siteId, params.title);
-    }
-
-    for (let i = 0; i < normalizedFiles.length; i++) {
-      const file = normalizedFiles[i];
-      const prevInfo = existingFileMap.get(file.id);
-      const effectiveDriveId = file.driveFileId || prevInfo?.driveFileId;
-
-      // Skip re-uploading untouched large binary files already stored in Drive
-      const isUntouchedLargeDriveBinary =
-        Boolean(effectiveDriveId) && file.isBinary && !file.rawBlob && !file.content;
-
-      if (isUntouchedLargeDriveBinary && effectiveDriveId) {
-        processedFiles.push({
-          file,
-          driveFileId: effectiveDriveId,
-          driveWebViewLink:
-            file.driveWebViewLink ||
-            prevInfo?.driveWebViewLink ||
-            `https://drive.google.com/file/d/${effectiveDriveId}/view`,
-          driveWebContentLink:
-            file.driveWebContentLink ||
-            prevInfo?.driveWebContentLink ||
-            `https://drive.google.com/uc?id=${effectiveDriveId}&export=download`,
-          sizeBytes: file.sizeBytes || prevInfo?.sizeBytes || 0,
-        });
-      } else {
-        const uploaded = await uploadOrUpdateDriveFile({
-          accessToken,
-          folderId,
-          file: { ...file, driveFileId: effectiveDriveId },
-          isPublished: nextPublished,
-        });
-        processedFiles.push({
-          file,
-          driveFileId: uploaded.driveFileId,
-          driveWebViewLink: uploaded.driveWebViewLink,
-          driveWebContentLink: uploaded.driveWebContentLink,
-          sizeBytes: uploaded.sizeBytes || file.sizeBytes,
-        });
-      }
-
-      const pct = 10 + Math.round(((i + 1) / normalizedFiles.length) * 70);
-      params.onProgress?.(Math.min(80, pct));
-    }
-
-    // Delete removed files from Google Drive
-    const nextIds = new Set(normalizedFiles.map((f) => f.id));
-    for (const [oldId, oldInfo] of existingFileMap.entries()) {
-      if (!nextIds.has(oldId) && oldInfo.driveFileId) {
-        await deleteDriveFile(accessToken, oldInfo.driveFileId);
-      }
-    }
-  } catch (driveErr: any) {
-    if (driveErr instanceof Error && driveErr.message.includes('Sesi kebenaran Google Drive telah tamat')) {
-      setCachedDriveAccessToken(null);
-    }
-    throw driveErr;
-  }
-
-  const totalBytes = processedFiles.reduce((sum, item) => sum + (item.sizeBytes || 0), 0);
 
   const updatePayload: Record<string, any> = {
     title: params.title.trim() || 'Untitled Project',
@@ -742,6 +471,14 @@ export async function updateSite(params: {
   }
 
   try {
+    const existingSnap = await getDocs(
+      query(collection(db, filesCollectionPath), where('ownerId', '==', params.user.uid))
+    );
+    const existingFileMap = new Map<string, number>();
+    existingSnap.forEach((d) => {
+      existingFileMap.set(d.id, Number(d.data().chunkCount || 0));
+    });
+
     const nextIds = new Set(normalizedFiles.map((f) => f.id));
     const ops: QueuedBatchOp[] = [
       {
@@ -750,63 +487,40 @@ export async function updateSite(params: {
       },
     ];
 
-    for (const meta of processedFiles) {
-      const file = meta.file;
+    for (const file of normalizedFiles) {
+      const { inlineContent, chunks } = prepareFileChunks(file);
       const fileRef = doc(db, filesCollectionPath, file.id);
-      const prevInfo = existingFileMap.get(file.id);
-      const fileExists = Boolean(prevInfo);
+      const fileExists = existingFileMap.has(file.id);
+      const prevChunkCount = existingFileMap.get(file.id) || 0;
 
       if (fileExists) {
         ops.push({
-          approxBytes: 1024,
+          approxBytes: inlineContent.length + 512,
           apply: (batch) =>
             batch.update(fileRef, {
               path: file.path,
-              content: '',
-              chunkCount: 0,
-              storageProvider: 'google-drive',
-              driveFileId: meta.driveFileId.slice(0, 128),
-              driveFolderId: folderId.slice(0, 128),
-              driveWebViewLink: meta.driveWebViewLink.slice(0, 500),
-              driveWebContentLink: meta.driveWebContentLink.slice(0, 500),
+              content: inlineContent,
+              chunkCount: chunks.length,
               mimeType: file.mimeType,
               isBinary: file.isBinary,
-              sizeBytes: meta.sizeBytes,
+              sizeBytes: file.sizeBytes,
               isPublished: nextPublished,
               updatedAt: now,
             }),
         });
-
-        // Clean up any legacy Firestore chunks when migrating an older site to Google Drive
-        if (prevInfo && prevInfo.chunkCount > 0) {
-          const chunkSnap = await getDocs(
-            query(collection(db, `${filesCollectionPath}/${file.id}/chunks`), where('ownerId', '==', params.user.uid))
-          );
-          chunkSnap.forEach((cDoc) => {
-            ops.push({
-              approxBytes: 128,
-              apply: (batch) => batch.delete(cDoc.ref),
-            });
-          });
-        }
       } else {
         ops.push({
-          approxBytes: 1024,
+          approxBytes: inlineContent.length + 512,
           apply: (batch) =>
             batch.set(fileRef, {
               id: file.id,
               siteId: params.siteId,
               path: file.path,
-              content: '',
-              chunkCount: 0,
-              storageProvider: 'google-drive',
-              driveFileId: meta.driveFileId.slice(0, 128),
-              driveFolderId: folderId.slice(0, 128),
-              driveWebViewLink: meta.driveWebViewLink.slice(0, 500),
-              driveWebContentLink: meta.driveWebContentLink.slice(0, 500),
+              content: inlineContent,
+              chunkCount: chunks.length,
               mimeType: file.mimeType,
               isBinary: file.isBinary,
-              sizeBytes: meta.sizeBytes,
+              sizeBytes: file.sizeBytes,
               ownerId: params.user.uid,
               isPublished: nextPublished,
               createdAt: now,
@@ -814,12 +528,66 @@ export async function updateSite(params: {
             }),
         });
       }
+
+      // Inspect existing chunks only if previous version had chunks
+      const existingChunkIds = new Set<string>();
+      if (prevChunkCount > 0) {
+        const chunkSnap = await getDocs(
+          query(collection(db, `${filesCollectionPath}/${file.id}/chunks`), where('ownerId', '==', params.user.uid))
+        );
+        chunkSnap.forEach((cDoc) => existingChunkIds.add(cDoc.id));
+      }
+
+      const nextChunkIds = new Set<string>();
+      chunks.forEach((chunkData, idx) => {
+        const chunkId = `chunk_${idx}`;
+        nextChunkIds.add(chunkId);
+        const chunkRef = doc(db, `${filesCollectionPath}/${file.id}/chunks`, chunkId);
+        if (existingChunkIds.has(chunkId)) {
+          ops.push({
+            approxBytes: chunkData.length + 512,
+            apply: (batch) =>
+              batch.update(chunkRef, {
+                index: idx,
+                data: chunkData,
+                isPublished: nextPublished,
+                updatedAt: now,
+              }),
+          });
+        } else {
+          ops.push({
+            approxBytes: chunkData.length + 512,
+            apply: (batch) =>
+              batch.set(chunkRef, {
+                id: chunkId,
+                siteId: params.siteId,
+                fileId: file.id,
+                index: idx,
+                data: chunkData,
+                ownerId: params.user.uid,
+                isPublished: nextPublished,
+                createdAt: now,
+                updatedAt: now,
+              }),
+          });
+        }
+      });
+
+      for (const oldChunkId of existingChunkIds) {
+        if (!nextChunkIds.has(oldChunkId)) {
+          const oldChunkRef = doc(db, `${filesCollectionPath}/${file.id}/chunks`, oldChunkId);
+          ops.push({
+            approxBytes: 128,
+            apply: (batch) => batch.delete(oldChunkRef),
+          });
+        }
+      }
     }
 
-    // Delete removed files and any of their legacy Firestore chunks
-    for (const [oldId, oldInfo] of existingFileMap.entries()) {
+    // Delete removed files and any of their chunks
+    for (const [oldId, oldChunkCount] of existingFileMap.entries()) {
       if (!nextIds.has(oldId)) {
-        if (oldInfo.chunkCount > 0) {
+        if (oldChunkCount > 0) {
           const oldChunkSnap = await getDocs(
             query(collection(db, `${filesCollectionPath}/${oldId}/chunks`), where('ownerId', '==', params.user.uid))
           );
@@ -837,10 +605,7 @@ export async function updateSite(params: {
       }
     }
 
-    await commitOperationsInBatches(ops, (batchPct) => {
-      params.onProgress?.(Math.min(100, 80 + Math.round(batchPct * 0.2)));
-    });
-
+    await commitOperationsInBatches(ops, params.onProgress);
     return {
       fileCount: normalizedFiles.length,
       fileSizeBytes: totalBytes,
@@ -852,22 +617,7 @@ export async function updateSite(params: {
   }
 }
 
-export async function siteUsesGoogleDrive(siteId: string, ownerId: string): Promise<boolean> {
-  const filesCollectionPath = `sites/${siteId}/files`;
-  const snap = await getDocs(
-    query(collection(db, filesCollectionPath), where('ownerId', '==', ownerId))
-  );
-  return snap.docs.some((d) => {
-    const data = d.data();
-    return Boolean(data.driveFileId || data.driveFolderId || data.storageProvider === 'google-drive');
-  });
-}
-
-export async function deleteSite(
-  siteId: string,
-  ownerId: string,
-  driveAccessToken?: string | null
-): Promise<void> {
+export async function deleteSite(siteId: string, ownerId: string): Promise<void> {
   const docPath = `sites/${siteId}`;
   const filesCollectionPath = `sites/${siteId}/files`;
   try {
@@ -875,31 +625,9 @@ export async function deleteSite(
       query(collection(db, filesCollectionPath), where('ownerId', '==', ownerId))
     );
 
-    const token = driveAccessToken ?? getDriveAccessToken();
-    if (token) {
-      const folderIds = new Set<string>();
-      const orphanFileIds = new Set<string>();
-
-      existingSnap.forEach((fileDoc) => {
-        const data = fileDoc.data();
-        if (data.driveFolderId) {
-          folderIds.add(data.driveFolderId);
-        } else if (data.driveFileId) {
-          orphanFileIds.add(data.driveFileId);
-        }
-      });
-
-      for (const folderId of folderIds) {
-        await deleteDriveFolder(token, folderId);
-      }
-      for (const fileId of orphanFileIds) {
-        await deleteDriveFile(token, fileId);
-      }
-    }
-
     const ops: QueuedBatchOp[] = [];
 
-    // Delete all legacy chunks first (while parent site still exists for rule verification)
+    // Delete all chunks first (while parent site still exists for rule verification)
     for (const fileDoc of existingSnap.docs) {
       const chunkCount = Number(fileDoc.data().chunkCount || 0);
       if (chunkCount > 0) {
