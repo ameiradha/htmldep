@@ -2,7 +2,7 @@
   "entities": {
     "Site": {
       "title": "Site",
-      "description": "An HTML or multi-file web project deployed by a user for instant public hosting",
+      "description": "A web project or file bundle deployed by a user for instant public hosting",
       "type": "object",
       "properties": {
         "id": {
@@ -22,12 +22,12 @@
         },
         "htmlContent": {
           "type": "string",
-          "description": "The entry HTML file contents (for fast fallback and single-file compatibility)",
+          "description": "Optional inline entry HTML content (empty string when entry file is non-HTML or stored in Google Drive)",
           "maxLength": 1048576
         },
         "entryFile": {
           "type": "string",
-          "description": "Relative path of the primary entry HTML file (e.g. index.html)",
+          "description": "Relative path of the primary entry file (e.g. index.html, report.pdf)",
           "maxLength": 255
         },
         "fileCount": {
@@ -86,7 +86,7 @@
     },
     "SiteFile": {
       "title": "SiteFile",
-      "description": "An individual file (HTML, CSS, JS, JSON, image, or asset) belonging to a deployed site project",
+      "description": "An individual file (any format) belonging to a deployed site project, stored in the owner's Google Drive or Firestore",
       "type": "object",
       "properties": {
         "id": {
@@ -101,13 +101,42 @@
         },
         "path": {
           "type": "string",
-          "description": "Relative file path within the project (e.g. index.html, css/style.css)",
+          "description": "Relative file path within the project",
           "maxLength": 255
         },
         "content": {
           "type": "string",
-          "description": "Raw text content or base64 data URL for binary assets",
+          "description": "Inline content when stored in Firestore, or empty string when stored in Google Drive or chunks",
           "maxLength": 950000
+        },
+        "chunkCount": {
+          "type": "number",
+          "description": "Number of chunks in the chunks subcollection (0 when stored in Google Drive or inline)"
+        },
+        "storageProvider": {
+          "type": "string",
+          "description": "Where the file payload lives ('google-drive' or 'firestore')",
+          "maxLength": 32
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file ID in the owner's Drive",
+          "maxLength": 128
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Google Drive parent folder ID for the project",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "description": "Google Drive webViewLink for viewing",
+          "maxLength": 500
+        },
+        "driveWebContentLink": {
+          "type": "string",
+          "description": "Google Drive webContentLink for direct download",
+          "maxLength": 500
         },
         "mimeType": {
           "type": "string",
@@ -116,7 +145,7 @@
         },
         "isBinary": {
           "type": "boolean",
-          "description": "Whether content is stored as a base64 data URL"
+          "description": "Whether the file is binary"
         },
         "sizeBytes": {
           "type": "number",
@@ -153,16 +182,79 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SiteFileChunk": {
+      "title": "SiteFileChunk",
+      "description": "Ordered slice of a large file stored in Firestore when not backed by Google Drive",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Chunk document ID (e.g. chunk_0)",
+          "maxLength": 128
+        },
+        "siteId": {
+          "type": "string",
+          "description": "Parent site document ID",
+          "maxLength": 64
+        },
+        "fileId": {
+          "type": "string",
+          "description": "Parent SiteFile document ID",
+          "maxLength": 128
+        },
+        "index": {
+          "type": "number",
+          "description": "Zero-based chunk order index"
+        },
+        "data": {
+          "type": "string",
+          "description": "Slice of raw text or base64 data URL string",
+          "maxLength": 900000
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner"
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Mirrors parent site publication state for secure list queries"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last updated timestamp"
+        }
+      },
+      "required": [
+        "siteId",
+        "fileId",
+        "index",
+        "data",
+        "ownerId",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
     "/sites/{siteId}": {
       "schema": "Site",
-      "description": "Stores user HTML/multi-file deployments indexed by siteId/slug with strict owner access and instant public read if published"
+      "description": "Stores user web/file deployments indexed by siteId/slug with strict owner access and instant public read if published"
     },
     "/sites/{siteId}/files/{fileId}": {
       "schema": "SiteFile",
-      "description": "Stores individual files (multiple HTML, CSS, JS, images, assets) belonging to a site project"
+      "description": "Stores metadata & Google Drive file references (or inline content) for individual files belonging to a site project"
+    },
+    "/sites/{siteId}/files/{fileId}/chunks/{chunkId}": {
+      "schema": "SiteFileChunk",
+      "description": "Legacy/fallback ordered chunks for files stored directly in Firestore"
     }
   }
 }

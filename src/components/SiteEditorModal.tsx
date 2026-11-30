@@ -20,9 +20,19 @@ import {
   Image as ImageIcon,
   FileText,
   FolderOpen,
-  File as FileIcon
+  File as FileIcon,
+  HardDrive
 } from 'lucide-react';
-import { type DeployedSite, createSite, updateSite, getSiteFiles } from '../firebase';
+import {
+  type DeployedSite,
+  createSite,
+  updateSite,
+  getSiteFiles,
+  getDriveAccessToken,
+  connectGoogleDrive,
+  subscribeDriveTokenChange,
+  getAuthErrorMessage
+} from '../firebase';
 import { generateRandomSlug, formatBytes, getDisplayDomain, STARTER_TEMPLATES, type HtmlTemplate } from '../utils';
 import {
   type ProjectFileItem,
@@ -45,9 +55,6 @@ interface SiteEditorModalProps {
 }
 
 type TabMode = 'editor' | 'preview' | 'split';
-
-const MAX_FILES_PER_PROJECT = 100;
-const MAX_SINGLE_FILE_CHARS = 940000;
 
 const DEFAULT_HTML_BOILERPLATE = `<!DOCTYPE html>
 <html lang="ms">
@@ -140,15 +147,24 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
   const [activeTab, setActiveTab] = useState<TabMode>('editor');
   const [saving, setSaving] = useState(false);
+  const [saveProgress, setSaveProgress] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showTemplates, setShowTemplates] = useState(false);
 
   const [addingFile, setAddingFile] = useState(false);
   const [newFileName, setNewFileName] = useState('');
   const [isDragActive, setIsDragActive] = useState(false);
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => Boolean(getDriveAccessToken()));
+  const [connectingDrive, setConnectingDrive] = useState<boolean>(false);
+  const [pendingDeleteFile, setPendingDeleteFile] = useState<ProjectFileItem | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDriveConnected(Boolean(getDriveAccessToken()));
+    return subscribeDriveTokenChange((connected) => setDriveConnected(connected));
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -159,6 +175,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     setShowTemplates(false);
     setAddingFile(false);
     setNewFileName('');
+    setPendingDeleteFile(null);
 
     if (siteToEdit) {
       setIsStarterPristine(false);
@@ -270,23 +287,18 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       return { file: e.file, path: normalizeProjectPath(cleanPath) };
     }).filter((e) => Boolean(e.path));
 
-    const oversized: string[] = [];
+    const failedReads: string[] = [];
     const incomingItems: ProjectFileItem[] = [];
     const baseFiles = isStarterPristine ? [] : files;
     const existingIds = new Set(baseFiles.map((f) => f.id));
 
     for (const item of preparedEntries) {
-      if (item.file.size > MAX_SINGLE_FILE_CHARS) {
-        oversized.push(`${item.path} (${formatBytes(item.file.size)})`);
-        continue;
-      }
       try {
         const binary = await detectIsBinaryFile(item.file, item.path);
-        const content = await readFileContent(item.file, binary);
-        if (content.length > MAX_SINGLE_FILE_CHARS) {
-          oversized.push(`${item.path} (${formatBytes(content.length)})`);
-          continue;
-        }
+        // Only encode small binary files (<= 3MB) as base64 Data URL; large binaries stream via rawBlob directly to Google Drive
+        const content = !binary || item.file.size <= 3_000_000
+          ? await readFileContent(item.file, binary)
+          : '';
         const mimeType = guessMimeType(item.path, item.file.type);
         const existingMatch = baseFiles.find((f) => f.path === item.path);
         incomingItems.push({
@@ -296,16 +308,20 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           mimeType,
           isBinary: binary,
           sizeBytes: item.file.size || new Blob([content]).size,
+          rawBlob: binary ? item.file : undefined,
+          storageProvider: existingMatch?.storageProvider,
+          driveFileId: existingMatch?.driveFileId,
+          driveFolderId: existingMatch?.driveFolderId,
         });
       } catch {
-        oversized.push(item.path);
+        failedReads.push(item.path);
       }
     }
 
     if (incomingItems.length === 0) {
       setErrorMsg(
-        oversized.length > 0
-          ? `Fail melebihi had saiz pangkalan data (~700 KB binari / 920 KB teks): ${oversized.slice(0, 3).join(', ')}`
+        failedReads.length > 0
+          ? `Gagal membaca fail: ${failedReads.slice(0, 3).join(', ')}`
           : 'Gagal membaca fail yang dipilih.'
       );
       return;
@@ -320,10 +336,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     }
 
     const nextFiles = Array.from(mergedMap.values());
-    if (nextFiles.length > MAX_FILES_PER_PROJECT) {
-      setErrorMsg(`Jumlah fail (${nextFiles.length}) melebihi had maksimum ${MAX_FILES_PER_PROJECT} fail bagi satu projek.`);
-      return;
-    }
 
     setFiles(nextFiles);
     setIsStarterPristine(false);
@@ -361,8 +373,8 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       }
     }
 
-    if (oversized.length > 0) {
-      setErrorMsg(`Sebahagian fail diabaikan kerana melebihi had saiz (~700 KB binari / 920 KB teks): ${oversized.slice(0, 3).join(', ')}`);
+    if (failedReads.length > 0) {
+      setErrorMsg(`Sebahagian fail gagal dibaca: ${failedReads.slice(0, 3).join(', ')}`);
     } else {
       setErrorMsg(null);
     }
@@ -460,10 +472,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       setErrorMsg(`Fail "${cleanPath}" sudah wujud dalam projek ini.`);
       return;
     }
-    if (files.length >= MAX_FILES_PER_PROJECT) {
-      setErrorMsg(`Had maksimum ${MAX_FILES_PER_PROJECT} fail telah dicapai.`);
-      return;
-    }
 
     const usedIds = new Set(files.map((f) => f.id));
     const mime = guessMimeType(cleanPath);
@@ -497,12 +505,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     setErrorMsg(null);
   };
 
-  const handleDeleteFile = (pathToDelete: string) => {
-    if (files.length <= 1) {
-      setErrorMsg('Projek mesti mempunyai sekurang-kurangnya satu fail.');
-      return;
-    }
-
+  const performDeleteFile = (pathToDelete: string) => {
     const remaining = files.filter((f) => f.path !== pathToDelete);
     setFiles(remaining);
     setIsStarterPristine(false);
@@ -514,7 +517,23 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     if (activeFilePath === pathToDelete) {
       setActiveFilePath(remaining[0]?.path || '');
     }
+    setPendingDeleteFile(null);
     setErrorMsg(null);
+  };
+
+  const handleDeleteFile = (pathToDelete: string) => {
+    if (files.length <= 1) {
+      setErrorMsg('Projek mesti mempunyai sekurang-kurangnya satu fail.');
+      return;
+    }
+
+    const target = files.find((f) => f.path === pathToDelete);
+    if (target?.driveFileId) {
+      setPendingDeleteFile(target);
+      return;
+    }
+
+    performDeleteFile(pathToDelete);
   };
 
   const handleActiveContentChange = (nextContent: string) => {
@@ -530,6 +549,18 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     );
   };
 
+  const handleConnectDriveClick = async () => {
+    try {
+      setConnectingDrive(true);
+      setErrorMsg(null);
+      await connectGoogleDrive();
+    } catch (err) {
+      setErrorMsg(getAuthErrorMessage(err));
+    } finally {
+      setConnectingDrive(false);
+    }
+  };
+
   const handleSave = async () => {
     if (!title.trim()) {
       setErrorMsg('Sila masukkan tajuk projek.');
@@ -539,20 +570,17 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       setErrorMsg('Sila tambah atau muat naik sekurang-kurangnya satu fail.');
       return;
     }
-    if (files.length > MAX_FILES_PER_PROJECT) {
-      setErrorMsg(`Jumlah fail (${files.length}) melebihi had maksimum ${MAX_FILES_PER_PROJECT} fail.`);
-      return;
-    }
-
-    const oversizedFile = files.find((f) => f.content.length > MAX_SINGLE_FILE_CHARS);
-    if (oversizedFile) {
-      setErrorMsg(`Fail "${oversizedFile.path}" terlalu besar (${formatBytes(oversizedFile.sizeBytes)}). Had maksimum ialah ~900 KB per fail.`);
-      return;
-    }
 
     try {
       setSaving(true);
+      setSaveProgress(0);
       setErrorMsg(null);
+
+      // Ensure Drive OAuth token exists right at user-click start so popup is never blocked
+      let accessToken = getDriveAccessToken();
+      if (!accessToken) {
+        accessToken = await connectGoogleDrive();
+      }
 
       if (isEditing && siteToEdit) {
         const result = await updateSite({
@@ -563,6 +591,8 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           currentVersion: siteToEdit.version,
           user: currentUser,
           description,
+          driveAccessToken: accessToken,
+          onProgress: (pct) => setSaveProgress(pct),
         });
 
         const updated: DeployedSite = {
@@ -585,15 +615,18 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           entryFile,
           description,
           user: currentUser,
+          driveAccessToken: accessToken,
+          onProgress: (pct) => setSaveProgress(pct),
         });
         onSiteSaved(created);
       }
       onClose();
     } catch (err: any) {
       console.error('Save error:', err);
-      setErrorMsg(err.message || 'Gagal menyimpan projek. Sila cuba lagi.');
+      setErrorMsg(getAuthErrorMessage(err));
     } finally {
       setSaving(false);
+      setSaveProgress(null);
     }
   };
 
@@ -1061,13 +1094,29 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
         {/* Bottom Actions Footer */}
         <div className="px-6 py-4 bg-slate-900 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="text-xs text-slate-400 flex items-center gap-2">
+          <div className="text-xs text-slate-400 flex items-center gap-2 flex-wrap">
             <CheckCircle2 className="w-4 h-4 text-indigo-400 shrink-0" />
             <span>
               {isEditing
                 ? `${files.length} fail (${formatBytes(totalProjectBytes)}) · Perubahan akan aktif pada URL yang sama.`
                 : `${files.length} fail (${formatBytes(totalProjectBytes)}) · Fail utama: ${entryFile}`}
             </span>
+            {driveConnected ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[11px]">
+                <HardDrive className="w-3 h-3" />
+                Google Drive Sedia
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={handleConnectDriveClick}
+                disabled={connectingDrive}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/20 text-[11px] transition"
+              >
+                <HardDrive className="w-3 h-3" />
+                {connectingDrive ? 'Menyambung...' : 'Sambung Google Drive'}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
@@ -1098,7 +1147,10 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               {saving ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>{isEditing ? 'Mengemaskini...' : 'Mendeploy...'}</span>
+                  <span>
+                    {isEditing ? 'Mengemaskini' : 'Mendeploy'}
+                    {saveProgress !== null ? ` (${saveProgress}%)...` : '...'}
+                  </span>
                 </>
               ) : (
                 <>
@@ -1109,6 +1161,40 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
             </button>
           </div>
         </div>
+        {pendingDeleteFile && (
+          <div className="absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-500/10 text-rose-400 flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-white">Padam Fail dari Google Drive?</h3>
+                  <p className="text-xs text-slate-400 font-mono break-all">{pendingDeleteFile.path}</p>
+                </div>
+              </div>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Fail ini disimpan di dalam Google Drive anda. Apabila anda klik <strong>Simpan & Kemaskini</strong>, fail ini juga akan dipadam daripada Google Drive anda.
+              </p>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setPendingDeleteFile(null)}
+                  className="px-3.5 py-2 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl transition"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => performDeleteFile(pendingDeleteFile.path)}
+                  className="px-3.5 py-2 text-xs font-semibold bg-rose-600 hover:bg-rose-500 text-white rounded-xl transition"
+                >
+                  Ya, Padam Fail
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
