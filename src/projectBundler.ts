@@ -1,10 +1,37 @@
 export interface ProjectFileItem {
   id: string;
-  path: string; // e.g., "index.html", "pages/about.html", "css/style.css", "images/logo.png"
+  path: string; // e.g., "index.html", "pages/about.html", "docs/manual.pdf", "images/logo.png"
   content: string; // Raw text or base64 Data URL for binary assets
   mimeType: string;
   isBinary: boolean;
   sizeBytes: number;
+}
+
+const KNOWN_TEXT_EXTENSIONS = new Set([
+  'html', 'htm', 'css', 'scss', 'sass', 'less', 'js', 'mjs', 'cjs',
+  'ts', 'tsx', 'jsx', 'json', 'jsonc', 'svg', 'txt', 'md', 'markdown',
+  'xml', 'csv', 'tsv', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'conf',
+  'env', 'sql', 'py', 'rb', 'php', 'java', 'c', 'cpp', 'cc', 'h', 'hpp',
+  'cs', 'go', 'rs', 'swift', 'kt', 'sh', 'bash', 'zsh', 'bat', 'ps1',
+  'log', 'gitignore', 'vue', 'svelte', 'astro', 'graphql', 'gql', 'ics'
+]);
+
+const KNOWN_BINARY_EXTENSIONS = new Set([
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'bmp', 'avif', 'tiff', 'tif',
+  'woff', 'woff2', 'ttf', 'eot', 'otf',
+  'mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac',
+  'mp4', 'webm', 'mov', 'avi', 'mkv', 'm4v',
+  'pdf', 'zip', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2',
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp',
+  'apk', 'dmg', 'exe', 'msi', 'deb', 'rpm', 'iso', 'wasm', 'bin',
+  'psd', 'ai', 'eps', 'sqlite', 'db'
+]);
+
+function getExtension(fileName: string): string {
+  const base = fileName.split('/').pop() || fileName;
+  const idx = base.lastIndexOf('.');
+  if (idx <= 0) return '';
+  return base.slice(idx + 1).toLowerCase();
 }
 
 export function normalizeProjectPath(rawPath: string): string {
@@ -61,30 +88,140 @@ export function isHtmlFile(path: string): boolean {
 }
 
 export function isBinaryAsset(fileName: string, mimeType = ''): boolean {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.svg')) return false; // store SVG as text so it's editable & easy to inline
-  if (mimeType.startsWith('image/') || mimeType.startsWith('audio/') || mimeType.startsWith('video/') || mimeType.startsWith('font/')) {
+  const ext = getExtension(fileName);
+  if (ext === 'svg' || mimeType === 'image/svg+xml') return false;
+  if (KNOWN_TEXT_EXTENSIONS.has(ext)) return false;
+  if (KNOWN_BINARY_EXTENSIONS.has(ext)) return true;
+  if (mimeType.startsWith('text/')) return false;
+  if (
+    mimeType === 'application/json' ||
+    mimeType === 'application/javascript' ||
+    mimeType === 'text/javascript' ||
+    mimeType === 'application/xml'
+  ) {
+    return false;
+  }
+  if (
+    mimeType.startsWith('image/') ||
+    mimeType.startsWith('audio/') ||
+    mimeType.startsWith('video/') ||
+    mimeType.startsWith('font/') ||
+    mimeType === 'application/pdf' ||
+    mimeType.includes('zip') ||
+    mimeType.includes('compressed') ||
+    mimeType.includes('officedocument') ||
+    mimeType === 'application/octet-stream'
+  ) {
     return true;
   }
-  return /\.(png|jpe?g|gif|webp|ico|bmp|avif|woff2?|ttf|eot|otf|mp3|wav|mp4|webm|pdf)$/i.test(lower);
+  return true; // Safer default when unknown synchronously
 }
 
-export function guessMimeType(fileName: string): string {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'text/html';
-  if (lower.endsWith('.css')) return 'text/css';
-  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'application/javascript';
-  if (lower.endsWith('.json')) return 'application/json';
-  if (lower.endsWith('.svg')) return 'image/svg+xml';
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
-  if (lower.endsWith('.gif')) return 'image/gif';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.ico')) return 'image/x-icon';
-  if (lower.endsWith('.txt')) return 'text/plain';
-  if (lower.endsWith('.md')) return 'text/markdown';
-  if (lower.endsWith('.xml')) return 'application/xml';
-  return 'text/plain';
+/**
+ * Inspects file metadata and (if unknown extension) the first 4KB bytes
+ * to reliably determine whether ANY uploaded file should be stored as binary Data URL or editable text.
+ */
+export async function detectIsBinaryFile(file: File, path: string): Promise<boolean> {
+  const ext = getExtension(path);
+  const mime = (file.type || '').toLowerCase();
+
+  if (ext === 'svg' || mime === 'image/svg+xml') return false;
+  if (KNOWN_TEXT_EXTENSIONS.has(ext)) return false;
+  if (KNOWN_BINARY_EXTENSIONS.has(ext)) return true;
+  if (mime.startsWith('text/') || mime === 'application/json' || mime === 'application/javascript') {
+    return false;
+  }
+  if (
+    mime.startsWith('image/') ||
+    mime.startsWith('audio/') ||
+    mime.startsWith('video/') ||
+    mime.startsWith('font/') ||
+    mime === 'application/pdf'
+  ) {
+    return true;
+  }
+
+  // Fallback: inspect first 4KB for NUL bytes or non-UTF-8 sequences
+  try {
+    const buffer = await file.slice(0, 4096).arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    for (let i = 0; i < bytes.length; i++) {
+      if (bytes[i] === 0) return true;
+    }
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function guessMimeType(fileName: string, reportedType = ''): string {
+  const cleanReported = reportedType.trim().toLowerCase();
+  if (cleanReported && cleanReported.length <= 100 && cleanReported !== 'application/octet-stream') {
+    return cleanReported;
+  }
+
+  const ext = getExtension(fileName);
+  const map: Record<string, string> = {
+    html: 'text/html',
+    htm: 'text/html',
+    css: 'text/css',
+    scss: 'text/x-scss',
+    js: 'application/javascript',
+    mjs: 'application/javascript',
+    cjs: 'application/javascript',
+    ts: 'text/typescript',
+    tsx: 'text/typescript',
+    jsx: 'text/javascript',
+    json: 'application/json',
+    svg: 'image/svg+xml',
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    gif: 'image/gif',
+    webp: 'image/webp',
+    ico: 'image/x-icon',
+    bmp: 'image/bmp',
+    avif: 'image/avif',
+    txt: 'text/plain',
+    md: 'text/markdown',
+    markdown: 'text/markdown',
+    xml: 'application/xml',
+    csv: 'text/csv',
+    tsv: 'text/tab-separated-values',
+    yaml: 'text/yaml',
+    yml: 'text/yaml',
+    sql: 'application/sql',
+    py: 'text/x-python',
+    pdf: 'application/pdf',
+    zip: 'application/zip',
+    rar: 'application/vnd.rar',
+    '7z': 'application/x-7z-compressed',
+    tar: 'application/x-tar',
+    gz: 'application/gzip',
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    m4a: 'audio/mp4',
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    woff: 'font/woff',
+    woff2: 'font/woff2',
+    ttf: 'font/ttf',
+    otf: 'font/otf',
+    doc: 'application/msword',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    wasm: 'application/wasm',
+  };
+
+  if (ext && map[ext]) return map[ext];
+  if (cleanReported && cleanReported.length <= 100) return cleanReported;
+  return KNOWN_TEXT_EXTENSIONS.has(ext) ? 'text/plain' : 'application/octet-stream';
 }
 
 export function getFileDataUrl(file: ProjectFileItem): string {
@@ -95,6 +232,37 @@ export function getFileDataUrl(file: ProjectFileItem): string {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.content)}`;
   }
   return `data:${file.mimeType || 'text/plain'};charset=utf-8,${encodeURIComponent(file.content)}`;
+}
+
+export function fileToBlob(file: ProjectFileItem): Blob {
+  if (file.isBinary && file.content.startsWith('data:')) {
+    const commaIdx = file.content.indexOf(',');
+    if (commaIdx !== -1) {
+      const header = file.content.slice(0, commaIdx);
+      const base64Data = file.content.slice(commaIdx + 1);
+      const mimeMatch = header.match(/^data:([^;]+)/i);
+      const mime = mimeMatch ? mimeMatch[1] : (file.mimeType || 'application/octet-stream');
+      const byteString = atob(base64Data);
+      const bytes = new Uint8Array(byteString.length);
+      for (let i = 0; i < byteString.length; i++) {
+        bytes[i] = byteString.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: mime });
+    }
+  }
+  return new Blob([file.content], { type: file.mimeType || 'text/plain;charset=utf-8' });
+}
+
+export function downloadProjectFile(file: ProjectFileItem, fallbackName?: string): void {
+  const blob = fileToBlob(file);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.path.split('/').pop() || fallbackName || 'file';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function isExternalOrSpecialUrl(url: string): boolean {
@@ -120,12 +288,10 @@ function findMatchingFile(
 ): ProjectFileItem | undefined {
   const resolved = resolveRelativePath(baseHtmlPath, ref);
   if (fileMap.has(resolved)) return fileMap.get(resolved);
-  // Try case-insensitive fallback
   const lowerResolved = resolved.toLowerCase();
   for (const [k, v] of fileMap.entries()) {
     if (k.toLowerCase() === lowerResolved) return v;
   }
-  // Try direct path without base folder if user wrote root-like relative ref
   const normalizedRef = normalizeProjectPath(ref.split('#')[0].split('?')[0]);
   if (fileMap.has(normalizedRef)) return fileMap.get(normalizedRef);
   return undefined;
@@ -136,7 +302,7 @@ function resolveCssUrls(
   cssFilePath: string,
   fileMap: Map<string, ProjectFileItem>
 ): string {
-  return cssContent.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, quote, rawUrl) => {
+  return cssContent.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (full, _quote, rawUrl) => {
     if (isExternalOrSpecialUrl(rawUrl)) return full;
     const matched = findMatchingFile(fileMap, cssFilePath, rawUrl);
     if (!matched) return full;
@@ -144,9 +310,9 @@ function resolveCssUrls(
   });
 }
 
-export function findDefaultHtmlPath(files: ProjectFileItem[], preferredEntry?: string): string {
+export function findDefaultEntryPath(files: ProjectFileItem[], preferredEntry?: string): string {
   if (preferredEntry) {
-    const exact = files.find((f) => f.path === preferredEntry && isHtmlFile(f.path));
+    const exact = files.find((f) => f.path === preferredEntry);
     if (exact) return exact.path;
   }
   const indexRoot = files.find((f) => f.path.toLowerCase() === 'index.html' || f.path.toLowerCase() === 'index.htm');
@@ -154,6 +320,8 @@ export function findDefaultHtmlPath(files: ProjectFileItem[], preferredEntry?: s
   const anyHtml = files.find((f) => isHtmlFile(f.path));
   return anyHtml ? anyHtml.path : (files[0]?.path || 'index.html');
 }
+
+export const findDefaultHtmlPath = findDefaultEntryPath;
 
 /**
  * Bundles an HTML page together with all referenced CSS, JS, images, and local fetch targets
@@ -165,13 +333,21 @@ export function bundleProjectHtml(
 ): { bundledHtml: string; resolvedHtmlPath: string } {
   if (!files || files.length === 0) {
     return {
-      bundledHtml: '<div style="font-family:sans-serif;padding:2rem;text-align:center;color:#64748b;">Tiada fail HTML dalam projek ini.</div>',
+      bundledHtml: '<div style="font-family:sans-serif;padding:2rem;text-align:center;color:#64748b;">Tiada fail dalam projek ini.</div>',
       resolvedHtmlPath: 'index.html',
     };
   }
 
-  const targetPath = findDefaultHtmlPath(files, activeHtmlPath);
+  const targetPath = findDefaultEntryPath(files, activeHtmlPath);
   const targetFile = files.find((f) => f.path === targetPath) || files[0];
+
+  if (!isHtmlFile(targetFile.path)) {
+    return {
+      bundledHtml: '',
+      resolvedHtmlPath: targetFile.path,
+    };
+  }
+
   const fileMap = new Map<string, ProjectFileItem>();
   for (const f of files) {
     fileMap.set(normalizeProjectPath(f.path), f);
@@ -197,7 +373,6 @@ export function bundleProjectHtml(
       return `<style data-hostdeploy-src="${matched.path}">\n${processedCss}\n</style>`;
     }
 
-    // e.g. favicon
     const dataUrl = getFileDataUrl(matched);
     return fullTag.replace(hrefMatch[0], `href="${dataUrl}"`);
   });
@@ -213,13 +388,13 @@ export function bundleProjectHtml(
     return `<script ${combinedAttrs} data-hostdeploy-src="${matched.path}">\n${safeScriptContent}\n</script>`;
   });
 
-  // 3. Inline inline <style> url(...) references
+  // 3. Inline <style> url(...) references
   html = html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_full, attrs, cssBody) => {
     const updatedCss = resolveCssUrls(cssBody, targetFile.path, fileMap);
     return `<style${attrs}>${updatedCss}</style>`;
   });
 
-  // 4. Replace local src="..." (img, video, audio, source, iframe) & poster="..."
+  // 4. Replace local src="..." & poster="..."
   html = html.replace(/\b(src|poster)\s*=\s*(['"])([^'"]+)\2/gi, (fullAttr, attrName, _q, ref) => {
     if (isExternalOrSpecialUrl(ref)) return fullAttr;
     const matched = findMatchingFile(fileMap, targetFile.path, ref);
@@ -227,14 +402,14 @@ export function bundleProjectHtml(
     return `${attrName}="${getFileDataUrl(matched)}"`;
   });
 
-  // 5. Build lightweight virtual file lookup & multi-page navigation shim
+  // 5. Build virtual file lookup & navigation shim (supports both HTML & non-HTML target links)
   const virtualTextFiles: Record<string, { content: string; mimeType: string; isBinary: boolean }> = {};
-  const htmlPaths: string[] = [];
+  const allPaths: string[] = [];
   for (const f of files) {
     const norm = normalizeProjectPath(f.path);
-    if (isHtmlFile(norm)) htmlPaths.push(norm);
+    allPaths.push(norm);
     virtualTextFiles[norm] = {
-      content: f.content,
+      content: f.isBinary ? '' : f.content,
       mimeType: f.mimeType,
       isBinary: f.isBinary,
     };
@@ -242,14 +417,14 @@ export function bundleProjectHtml(
 
   const serializedMap = JSON.stringify(virtualTextFiles).replace(/<\/script>/gi, '<\\/script>');
   const serializedCurrent = JSON.stringify(normalizeProjectPath(targetFile.path));
-  const serializedHtmlList = JSON.stringify(htmlPaths);
+  const serializedAllPaths = JSON.stringify(allPaths);
 
   const runtimeShim = `
 <script data-hostdeploy-runtime="true">
 (function() {
   var VIRTUAL_FILES = ${serializedMap};
-  var CURRENT_HTML = ${serializedCurrent};
-  var HTML_FILES = ${serializedHtmlList};
+  var CURRENT_PATH = ${serializedCurrent};
+  var ALL_FILES = ${serializedAllPaths};
 
   function normPath(raw) {
     var clean = String(raw || '').replace(/\\\\/g, '/').replace(/^\\/+/, '').replace(/^\\.\\//, '').trim();
@@ -266,25 +441,24 @@ export function bundleProjectHtml(
 
   function resolveFromCurrent(ref) {
     var noHash = String(ref || '').split('#')[0].split('?')[0].trim();
-    if (!noHash) return CURRENT_HTML;
+    if (!noHash) return CURRENT_PATH;
     if (noHash.charAt(0) === '/') return normPath(noHash);
-    var base = CURRENT_HTML.split('/');
+    var base = CURRENT_PATH.split('/');
     base.pop();
     return normPath(base.concat([noHash]).join('/'));
   }
 
-  function findHtmlTarget(ref) {
+  function findProjectTarget(ref) {
     var candidate = resolveFromCurrent(ref);
-    if (HTML_FILES.indexOf(candidate) !== -1) return candidate;
-    for (var i = 0; i < HTML_FILES.length; i++) {
-      if (HTML_FILES[i].toLowerCase() === candidate.toLowerCase()) return HTML_FILES[i];
+    if (ALL_FILES.indexOf(candidate) !== -1) return candidate;
+    for (var i = 0; i < ALL_FILES.length; i++) {
+      if (ALL_FILES[i].toLowerCase() === candidate.toLowerCase()) return ALL_FILES[i];
     }
-    if (candidate && HTML_FILES.indexOf(candidate + '.html') !== -1) return candidate + '.html';
-    if (candidate && HTML_FILES.indexOf(candidate + '/index.html') !== -1) return candidate + '/index.html';
+    if (candidate && ALL_FILES.indexOf(candidate + '.html') !== -1) return candidate + '.html';
+    if (candidate && ALL_FILES.indexOf(candidate + '/index.html') !== -1) return candidate + '/index.html';
     return null;
   }
 
-  // Intercept relative <a href="..."> navigation between HTML files in this project
   document.addEventListener('click', function(e) {
     var el = e.target;
     while (el && el.tagName !== 'A') {
@@ -305,15 +479,14 @@ export function bundleProjectHtml(
     ) {
       return;
     }
-    var targetHtml = findHtmlTarget(href);
-    if (targetHtml) {
+    var targetFile = findProjectTarget(href);
+    if (targetFile) {
       e.preventDefault();
       var hashPart = href.indexOf('#') !== -1 ? href.slice(href.indexOf('#')) : '';
-      window.parent.postMessage({ type: 'HOSTDEPLOY_NAVIGATE', path: targetHtml, hash: hashPart }, '*');
+      window.parent.postMessage({ type: 'HOSTDEPLOY_NAVIGATE', path: targetFile, hash: hashPart }, '*');
     }
   }, true);
 
-  // Intercept local fetch() calls to project files (e.g. fetch('data.json'))
   if (typeof window.fetch === 'function') {
     var origFetch = window.fetch.bind(window);
     window.fetch = function(input, init) {

@@ -9,10 +9,18 @@ import {
   EyeOff,
   Eye,
   AlertCircle,
-  FileCode2
+  Files,
+  Download
 } from 'lucide-react';
 import { formatBytes, getDisplayDomain, getPublicSiteUrl } from '../utils';
-import { type ProjectFileItem, bundleProjectHtml, findDefaultHtmlPath, isHtmlFile } from '../projectBundler';
+import {
+  type ProjectFileItem,
+  bundleProjectHtml,
+  findDefaultEntryPath,
+  isHtmlFile,
+  downloadProjectFile
+} from '../projectBundler';
+import { UniversalFileViewer } from './UniversalFileViewer';
 
 interface PublicSiteViewerProps {
   slug: string;
@@ -27,7 +35,7 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
 }) => {
   const [site, setSite] = useState<DeployedSite | null>(null);
   const [files, setFiles] = useState<ProjectFileItem[]>([]);
-  const [activeHtmlPath, setActiveHtmlPath] = useState<string>('index.html');
+  const [activePath, setActivePath] = useState<string>('index.html');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -45,19 +53,18 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
           setSite(fetched);
           setFiles(siteFiles);
 
-          // Check optional ?page= parameter in URL
           const params = new URLSearchParams(window.location.search);
           const requestedPage = params.get('page') || undefined;
-          const initialPath = findDefaultHtmlPath(siteFiles, requestedPage || fetched.entryFile);
-          setActiveHtmlPath(initialPath);
+          const initialPath = findDefaultEntryPath(siteFiles, requestedPage || fetched.entryFile);
+          setActivePath(initialPath);
 
           document.title = `${fetched.title} - HostDeploy`;
         } else {
-          setError('Laman web ini tidak wujud atau telah dipadam oleh pemilik.');
+          setError('Laman atau fail ini tidak wujud atau telah dipadam oleh pemilik.');
         }
       } catch (err: any) {
         console.error('Failed to load public site:', err);
-        setError('Gagal memuatkan laman web. Sila semak pautan URL anda.');
+        setError('Gagal memuatkan kandungan awam. Sila semak pautan URL anda.');
       } finally {
         setLoading(false);
       }
@@ -68,24 +75,24 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
       if (event.data && event.data.type === 'HOSTDEPLOY_NAVIGATE' && typeof event.data.path === 'string') {
-        setActiveHtmlPath(event.data.path);
+        setActivePath(event.data.path);
       }
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
 
-  const htmlFiles = useMemo(() => files.filter((f) => isHtmlFile(f.path)), [files]);
-
   const { bundledHtml, resolvedHtmlPath } = useMemo(
-    () => bundleProjectHtml(files, activeHtmlPath),
-    [files, activeHtmlPath]
+    () => bundleProjectHtml(files, activePath),
+    [files, activePath]
   );
 
-  const activeSourceFile = useMemo(
+  const activeFile = useMemo(
     () => files.find((f) => f.path === resolvedHtmlPath) || files[0],
     [files, resolvedHtmlPath]
   );
+
+  const isCurrentHtml = activeFile ? isHtmlFile(activeFile.path) : false;
 
   const handleCopy = () => {
     navigator.clipboard.writeText(getPublicSiteUrl(slug));
@@ -97,7 +104,7 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-300 space-y-4">
         <div className="w-10 h-10 border-3 border-indigo-500/30 border-t-indigo-500 rounded-full animate-spin" />
-        <p className="text-sm font-medium">Memuatkan laman awam...</p>
+        <p className="text-sm font-medium">Memuatkan kandungan awam...</p>
         <span className="text-xs text-slate-500 font-mono">{getDisplayDomain(slug)}</span>
       </div>
     );
@@ -111,7 +118,7 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
             <AlertCircle className="w-6 h-6" />
           </div>
           <div className="space-y-2">
-            <h1 className="text-xl font-bold text-white">404: Laman Tidak Ditemui</h1>
+            <h1 className="text-xl font-bold text-white">404: Kandungan Tidak Ditemui</h1>
             <p className="text-xs text-slate-400">{error}</p>
           </div>
           <button
@@ -147,18 +154,18 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {htmlFiles.length > 1 && (
+            {files.length > 1 && (
               <div className="hidden sm:flex items-center gap-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1">
-                <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
+                <Files className="w-3.5 h-3.5 text-indigo-400" />
                 <select
                   value={resolvedHtmlPath}
-                  onChange={(e) => setActiveHtmlPath(e.target.value)}
-                  className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer max-w-[120px]"
-                  title="Pilih Halaman HTML"
+                  onChange={(e) => setActivePath(e.target.value)}
+                  className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer max-w-[140px]"
+                  title="Pilih Fail dalam Projek"
                 >
-                  {htmlFiles.map((hf) => (
-                    <option key={hf.path} value={hf.path} className="bg-slate-900 text-slate-200">
-                      {hf.path}
+                  {files.map((f) => (
+                    <option key={f.path} value={f.path} className="bg-slate-900 text-slate-200">
+                      {f.path}
                     </option>
                   ))}
                 </select>
@@ -173,13 +180,25 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
               {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
             </button>
 
-            <button
-              onClick={() => setShowSource(!showSource)}
-              className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition"
-              title="Lihat Sumber Kod"
-            >
-              <Code2 className="w-4 h-4" />
-            </button>
+            {activeFile && !activeFile.isBinary && (
+              <button
+                onClick={() => setShowSource(!showSource)}
+                className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition"
+                title="Lihat Sumber Fail"
+              >
+                <Code2 className="w-4 h-4" />
+              </button>
+            )}
+
+            {activeFile && (
+              <button
+                onClick={() => downloadProjectFile(activeFile)}
+                className="p-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition"
+                title={`Muat Turun ${activeFile.path}`}
+              >
+                <Download className="w-4 h-4" />
+              </button>
+            )}
 
             {isLoggedIn && (
               <button
@@ -210,13 +229,13 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
         </button>
       )}
 
-      {/* Raw HTML Source Modal */}
-      {showSource && activeSourceFile && (
+      {/* Raw Text Source Modal */}
+      {showSource && activeFile && !activeFile.isBinary && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
           <div className="max-w-3xl w-full max-h-[85vh] bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
             <div className="px-5 py-3 border-b border-slate-800 flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-white font-mono truncate">
-                {activeSourceFile.path} ({formatBytes(activeSourceFile.sizeBytes)})
+                {activeFile.path} ({formatBytes(activeFile.sizeBytes)})
               </span>
               <button
                 onClick={() => setShowSource(false)}
@@ -226,21 +245,25 @@ export const PublicSiteViewer: React.FC<PublicSiteViewerProps> = ({
               </button>
             </div>
             <pre className="p-4 flex-1 overflow-auto text-xs font-mono text-slate-200 bg-slate-950 selection:bg-indigo-600">
-              <code>{activeSourceFile.content}</code>
+              <code>{activeFile.content}</code>
             </pre>
           </div>
         </div>
       )}
 
-      {/* Rendered Multi-File HTML in Sandboxed Frame */}
-      <iframe
-        key={resolvedHtmlPath}
-        title={`${site.title} - ${resolvedHtmlPath}`}
-        srcDoc={bundledHtml}
-        allow="web-share"
-        sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
-        className="w-full h-full border-0 bg-white"
-      />
+      {/* Rendered HTML in Sandboxed Frame or Universal Viewer for non-HTML files */}
+      {isCurrentHtml ? (
+        <iframe
+          key={resolvedHtmlPath}
+          title={`${site.title} - ${resolvedHtmlPath}`}
+          srcDoc={bundledHtml}
+          allow="web-share"
+          sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
+          className="w-full h-full border-0 bg-white"
+        />
+      ) : activeFile ? (
+        <UniversalFileViewer key={activeFile.path} file={activeFile} fullPage={showBanner} />
+      ) : null}
     </div>
   );
 };

@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Smartphone, Tablet, Monitor, RotateCw, FileCode2 } from 'lucide-react';
+import { Smartphone, Tablet, Monitor, RotateCw, Files } from 'lucide-react';
 import { getDisplayDomain } from '../utils';
-import { type ProjectFileItem, bundleProjectHtml, isHtmlFile, findDefaultHtmlPath } from '../projectBundler';
+import { type ProjectFileItem, bundleProjectHtml, isHtmlFile, findDefaultEntryPath } from '../projectBundler';
+import { UniversalFileViewer } from './UniversalFileViewer';
 
 interface PreviewPaneProps {
   htmlContent?: string;
@@ -44,15 +45,17 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     ];
   }, [files, htmlContent, entryFile]);
 
-  const htmlFiles = useMemo(
-    () => effectiveFiles.filter((f) => isHtmlFile(f.path)),
-    [effectiveFiles]
-  );
-
   const currentPath = useMemo(() => {
     const candidate = activePagePath || internalPage;
-    return findDefaultHtmlPath(effectiveFiles, candidate);
+    return findDefaultEntryPath(effectiveFiles, candidate);
   }, [activePagePath, internalPage, effectiveFiles]);
+
+  const activeFile = useMemo(
+    () => effectiveFiles.find((f) => f.path === currentPath) || effectiveFiles[0],
+    [effectiveFiles, currentPath]
+  );
+
+  const isCurrentHtml = activeFile ? isHtmlFile(activeFile.path) : true;
 
   const { bundledHtml, resolvedHtmlPath } = useMemo(
     () => bundleProjectHtml(effectiveFiles, currentPath),
@@ -135,29 +138,29 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
           </button>
         </div>
 
-        {/* Browser Mock Address Bar + Multi-HTML Page Switcher */}
+        {/* Browser Mock Address Bar + Universal File Switcher */}
         <div className="hidden md:flex flex-1 max-w-lg items-center gap-2 justify-center min-w-0">
           <div className="flex-1 min-w-0 flex items-center justify-between px-3 py-1 bg-slate-950 border border-slate-800 rounded-lg text-slate-400 font-mono text-[11px] truncate">
             <span className="truncate">
               https://{domainSlug ? getDisplayDomain(domainSlug) : 'preview.instant.run'}
-              {htmlFiles.length > 1 ? ` · ${resolvedHtmlPath}` : ''}
+              {effectiveFiles.length > 1 ? ` · ${resolvedHtmlPath}` : ''}
             </span>
             <span className="text-emerald-400 ml-2 text-[10px] shrink-0 font-sans">
               Pratinjau Langsung
             </span>
           </div>
-          {htmlFiles.length > 1 && (
+          {effectiveFiles.length > 1 && (
             <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1 shrink-0">
-              <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
+              <Files className="w-3.5 h-3.5 text-indigo-400" />
               <select
                 value={resolvedHtmlPath}
                 onChange={(e) => handleSelectPage(e.target.value)}
-                className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer"
-                title="Tukar Halaman HTML"
+                className="bg-transparent text-slate-200 text-[11px] font-mono focus:outline-none cursor-pointer max-w-[140px]"
+                title="Tukar Fail Pratinjau"
               >
-                {htmlFiles.map((hf) => (
-                  <option key={hf.path} value={hf.path} className="bg-slate-900 text-slate-200">
-                    {hf.path}
+                {effectiveFiles.map((ef) => (
+                  <option key={ef.path} value={ef.path} className="bg-slate-900 text-slate-200">
+                    {ef.path}
                   </option>
                 ))}
               </select>
@@ -181,16 +184,22 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       {/* Frame Container */}
       <div className="flex-1 bg-slate-900/50 p-4 flex items-center justify-center overflow-auto">
         <div
-          className={`transition-all duration-200 shadow-2xl rounded-xl overflow-hidden border border-slate-800 bg-white ${getContainerWidth()}`}
+          className={`transition-all duration-200 shadow-2xl rounded-xl overflow-hidden border border-slate-800 ${
+            isCurrentHtml ? 'bg-white' : 'bg-slate-950'
+          } ${getContainerWidth()}`}
         >
-          <iframe
-            key={`${reloadKey}-${resolvedHtmlPath}`}
-            title={title || 'Pratinjau HTML'}
-            srcDoc={bundledHtml}
-            allow="web-share"
-            sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
-            className="w-full h-full min-h-[500px] border-0 bg-white"
-          />
+          {isCurrentHtml ? (
+            <iframe
+              key={`${reloadKey}-${resolvedHtmlPath}`}
+              title={title || 'Pratinjau HTML'}
+              srcDoc={bundledHtml}
+              allow="web-share"
+              sandbox="allow-scripts allow-modals allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox allow-downloads"
+              className="w-full h-full min-h-[500px] border-0 bg-white"
+            />
+          ) : activeFile ? (
+            <UniversalFileViewer key={`${reloadKey}-${activeFile.path}`} file={activeFile} />
+          ) : null}
         </div>
       </div>
     </div>

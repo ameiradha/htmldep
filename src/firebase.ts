@@ -23,7 +23,7 @@ import {
   serverTimestamp
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
-import { type ProjectFileItem, findDefaultHtmlPath, makeSafeFileId, normalizeProjectPath } from './projectBundler';
+import { type ProjectFileItem, findDefaultEntryPath, isHtmlFile, makeSafeFileId, normalizeProjectPath } from './projectBundler';
 
 const resolvedFirebaseConfig = {
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || firebaseConfig.projectId,
@@ -240,6 +240,7 @@ function normalizeProjectFiles(rawFiles: ProjectFileItem[]): ProjectFileItem[] {
       ...file,
       id: safeId,
       path: cleanPath,
+      mimeType: (file.mimeType || 'application/octet-stream').slice(0, 100),
       sizeBytes: file.sizeBytes ?? new Blob([file.content]).size,
     });
   }
@@ -259,9 +260,11 @@ export async function createSite(params: {
   const now = serverTimestamp();
 
   const normalizedFiles = normalizeProjectFiles(params.files);
-  const resolvedEntry = findDefaultHtmlPath(normalizedFiles, params.entryFile);
+  const resolvedEntry = findDefaultEntryPath(normalizedFiles, params.entryFile);
   const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
-  const entryHtmlContent = (entryItem?.content || '').slice(0, 950000);
+  const entryHtmlContent = entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path)
+    ? (entryItem.content || '').slice(0, 950000)
+    : '';
   const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
 
   const siteData: Record<string, any> = {
@@ -331,9 +334,11 @@ export async function updateSite(params: {
   const now = serverTimestamp();
 
   const normalizedFiles = normalizeProjectFiles(params.files);
-  const resolvedEntry = findDefaultHtmlPath(normalizedFiles, params.entryFile);
+  const resolvedEntry = findDefaultEntryPath(normalizedFiles, params.entryFile);
   const entryItem = normalizedFiles.find((f) => f.path === resolvedEntry) || normalizedFiles[0];
-  const entryHtmlContent = (entryItem?.content || '').slice(0, 950000);
+  const entryHtmlContent = entryItem && !entryItem.isBinary && isHtmlFile(entryItem.path)
+    ? (entryItem.content || '').slice(0, 950000)
+    : '';
   const totalBytes = normalizedFiles.reduce((sum, f) => sum + (f.sizeBytes || 0), 0);
   const nextPublished = params.isPublished ?? true;
 

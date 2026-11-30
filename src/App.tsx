@@ -132,7 +132,7 @@ export default function App() {
       }
       return [savedSite, ...prev];
     });
-    showToast(editingSite ? 'Fail HTML berjaya dikemaskini!' : 'Laman HTML berjaya dideploy!');
+    showToast(editingSite ? 'Projek & fail berjaya dikemaskini!' : 'Projek & fail berjaya dideploy!');
   };
 
   // Load multi-file contents when quick preview opens
@@ -252,14 +252,14 @@ export default function App() {
               </div>
 
               <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white leading-tight">
-                Simpan & Deploy Fail HTML <br />
+                Simpan & Kongsi Sebarang Fail <br />
                 <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-400 via-cyan-400 to-emerald-400">
                   Untuk Akses Awam Serta-merta
                 </span>
               </h1>
 
               <p className="text-slate-400 text-sm sm:text-base leading-relaxed max-w-2xl mx-auto">
-                Muat naik atau bina fail HTML anda dan dapatkan pautan domain rawak untuk akses awam serta-merta di Vercel, Netlify, atau Firebase. Setiap fail disimpan selamat mengikut akaun Google anda.
+                Muat naik projek HTML, CSS, JS, PDF, gambar, video, audio, ZIP, atau dokumen lain dan dapatkan pautan domain rawak untuk akses awam serta-merta di Vercel, Netlify, atau Firebase.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
@@ -321,10 +321,10 @@ export default function App() {
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-800">
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-white">
-                  Papan Pemuka Laman HTML
+                  Papan Pemuka Projek & Fail
                 </h1>
                 <p className="text-xs text-slate-400 mt-1">
-                  Urus, kemas kini, dan kongsi fail HTML awam anda dengan domain rawak.
+                  Urus, kemas kini, dan kongsi mana-mana jenis fail atau projek web dengan domain rawak.
                 </p>
               </div>
 
@@ -334,7 +334,7 @@ export default function App() {
                   className="px-4 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition shadow-lg shadow-indigo-600/20 flex items-center gap-2 whitespace-nowrap"
                 >
                   <Plus className="w-4 h-4" />
-                  Deploy HTML Baharu
+                  Deploy Fail Baharu
                 </button>
               </div>
             </div>
@@ -420,12 +420,12 @@ export default function App() {
                 </div>
                 <div className="space-y-1 max-w-sm mx-auto">
                   <h3 className="text-base font-bold text-white">
-                    {searchQuery ? 'Tiada laman sepadan' : 'Belum Ada Laman HTML'}
+                    {searchQuery ? 'Tiada projek sepadan' : 'Belum Ada Fail atau Projek'}
                   </h3>
                   <p className="text-xs text-slate-400">
                     {searchQuery 
                       ? 'Cuba ubah kata carian anda.'
-                      : 'Mulakan dengan memuat naik fail .html atau pilih templat yang disediakan.'}
+                      : 'Mulakan dengan memuat naik sebarang fail (HTML, PDF, gambar, video, ZIP, dokumen) atau pilih templat.'}
                   </p>
                 </div>
                 {!searchQuery && (
@@ -434,7 +434,7 @@ export default function App() {
                     className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition shadow-lg shadow-indigo-600/20 inline-flex items-center gap-2"
                   >
                     <Plus className="w-4 h-4" />
-                    Deploy HTML Sekarang
+                    Deploy Fail Sekarang
                   </button>
                 )}
               </div>

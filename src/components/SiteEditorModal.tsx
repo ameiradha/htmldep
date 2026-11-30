@@ -29,11 +29,12 @@ import {
   normalizeProjectPath,
   makeSafeFileId,
   isHtmlFile,
-  isBinaryAsset,
+  detectIsBinaryFile,
   guessMimeType,
-  findDefaultHtmlPath
+  findDefaultEntryPath
 } from '../projectBundler';
 import { PreviewPane } from './PreviewPane';
+import { UniversalFileViewer } from './UniversalFileViewer';
 
 interface SiteEditorModalProps {
   isOpen: boolean;
@@ -46,7 +47,7 @@ interface SiteEditorModalProps {
 type TabMode = 'editor' | 'preview' | 'split';
 
 const MAX_FILES_PER_PROJECT = 100;
-const MAX_SINGLE_FILE_CHARS = 920000;
+const MAX_SINGLE_FILE_CHARS = 940000;
 
 const DEFAULT_HTML_BOILERPLATE = `<!DOCTYPE html>
 <html lang="ms">
@@ -135,6 +136,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
   const [activeFilePath, setActiveFilePath] = useState<string>('index.html');
   const [entryFile, setEntryFile] = useState<string>('index.html');
   const [loadingFiles, setLoadingFiles] = useState<boolean>(false);
+  const [isStarterPristine, setIsStarterPristine] = useState<boolean>(true);
 
   const [activeTab, setActiveTab] = useState<TabMode>('editor');
   const [saving, setSaving] = useState(false);
@@ -148,7 +150,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
 
-  // Initialize form state & load subcollection files when editing
   useEffect(() => {
     if (!isOpen) return;
 
@@ -160,6 +161,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     setNewFileName('');
 
     if (siteToEdit) {
+      setIsStarterPristine(false);
       setSlug(siteToEdit.slug);
       setTitle(siteToEdit.title);
       setDescription(siteToEdit.description || '');
@@ -167,12 +169,11 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       setEntryFile(initialEntry);
       setActiveFilePath(initialEntry);
 
-      // Show immediate placeholder while loading full file list
       setLoadingFiles(true);
       getSiteFiles(siteToEdit, currentUser.uid)
         .then((loadedFiles) => {
           if (cancelled) return;
-          const resolvedEntry = findDefaultHtmlPath(loadedFiles, siteToEdit.entryFile);
+          const resolvedEntry = findDefaultEntryPath(loadedFiles, siteToEdit.entryFile);
           setFiles(loadedFiles);
           setEntryFile(resolvedEntry);
           setActiveFilePath(resolvedEntry);
@@ -196,8 +197,9 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           if (!cancelled) setLoadingFiles(false);
         });
     } else {
+      setIsStarterPristine(true);
       setSlug(generateRandomSlug());
-      setTitle('Laman HTML Baharu');
+      setTitle('Projek Fail Baharu');
       setDescription('');
       const initialFiles = createInitialBlankFiles();
       setFiles(initialFiles);
@@ -233,11 +235,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     [files]
   );
 
-  const htmlFileCount = useMemo(
-    () => files.filter((f) => isHtmlFile(f.path)).length,
-    [files]
-  );
-
   if (!isOpen) return null;
 
   const handleRerollSlug = () => {
@@ -247,12 +244,11 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
   };
 
   const processUploadedEntries = async (rawEntries: RawEntry[]) => {
-    // Filter out system/hidden junk files like .DS_Store or node_modules
     const filtered = rawEntries.filter(({ relativePath }) => {
       const norm = normalizeProjectPath(relativePath);
       if (!norm) return false;
       const segments = norm.split('/');
-      if (segments.some((seg) => seg.startsWith('.') || seg === 'node_modules' || seg === '__MACOSX')) {
+      if (segments.some((seg) => seg === '.DS_Store' || seg === 'Thumbs.db' || seg === 'node_modules' || seg === '__MACOSX')) {
         return false;
       }
       return true;
@@ -263,7 +259,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       return;
     }
 
-    // Strip shared outer folder prefix if all uploaded files came inside a single root folder (e.g., my-site/index.html -> index.html)
     const splitPaths = filtered.map((e) => normalizeProjectPath(e.relativePath).split('/'));
     const allHaveFolders = splitPaths.every((parts) => parts.length > 1);
     const firstRoot = splitPaths[0][0];
@@ -277,23 +272,23 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
     const oversized: string[] = [];
     const incomingItems: ProjectFileItem[] = [];
-    const existingIds = new Set(files.map((f) => f.id));
+    const baseFiles = isStarterPristine ? [] : files;
+    const existingIds = new Set(baseFiles.map((f) => f.id));
 
     for (const item of preparedEntries) {
-      const binary = isBinaryAsset(item.path, item.file.type);
-      // Rough pre-check before reading
       if (item.file.size > MAX_SINGLE_FILE_CHARS) {
         oversized.push(`${item.path} (${formatBytes(item.file.size)})`);
         continue;
       }
       try {
+        const binary = await detectIsBinaryFile(item.file, item.path);
         const content = await readFileContent(item.file, binary);
         if (content.length > MAX_SINGLE_FILE_CHARS) {
           oversized.push(`${item.path} (${formatBytes(content.length)})`);
           continue;
         }
-        const mimeType = item.file.type || guessMimeType(item.path);
-        const existingMatch = files.find((f) => f.path === item.path);
+        const mimeType = guessMimeType(item.path, item.file.type);
+        const existingMatch = baseFiles.find((f) => f.path === item.path);
         incomingItems.push({
           id: existingMatch ? existingMatch.id : makeSafeFileId(item.path, existingIds),
           path: item.path,
@@ -310,15 +305,14 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     if (incomingItems.length === 0) {
       setErrorMsg(
         oversized.length > 0
-          ? `Fail melebihi had 900 KB per fail: ${oversized.slice(0, 3).join(', ')}`
+          ? `Fail melebihi had saiz pangkalan data (~700 KB binari / 920 KB teks): ${oversized.slice(0, 3).join(', ')}`
           : 'Gagal membaca fail yang dipilih.'
       );
       return;
     }
 
-    // Merge into existing files (replace matching path, append new)
     const mergedMap = new Map<string, ProjectFileItem>();
-    for (const f of files) {
+    for (const f of baseFiles) {
       mergedMap.set(f.path, f);
     }
     for (const inc of incomingItems) {
@@ -332,32 +326,43 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     }
 
     setFiles(nextFiles);
+    setIsStarterPristine(false);
 
-    // Choose best entry & active file
+    const nextEntry = findDefaultEntryPath(
+      nextFiles,
+      isStarterPristine ? undefined : (nextFiles.some((f) => f.path === entryFile) ? entryFile : undefined)
+    );
+    setEntryFile(nextEntry);
+
     const uploadedHtmls = incomingItems.filter((f) => isHtmlFile(f.path));
     if (uploadedHtmls.length > 0) {
       const preferredHtml =
-        uploadedHtmls.find((f) => f.path.toLowerCase() === 'index.html') ||
-        uploadedHtmls[0];
+        uploadedHtmls.find((f) => f.path.toLowerCase() === 'index.html') || uploadedHtmls[0];
       setActiveFilePath(preferredHtml.path);
-      if (!files.some((f) => f.path === entryFile) || preferredHtml.path.toLowerCase() === 'index.html') {
-        setEntryFile(preferredHtml.path);
-      }
-      // Auto extract <title> if project title is still default
-      if (!isEditing && (title === 'Laman HTML Baharu' || !title.trim())) {
+      if (!isEditing && (title === 'Projek Fail Baharu' || title === 'Laman HTML Baharu' || !title.trim())) {
         const match = preferredHtml.content.match(/<title>(.*?)<\/title>/i);
         if (match && match[1]) {
           setTitle(match[1].trim());
         } else if (shareSameRoot && firstRoot) {
           setTitle(firstRoot);
+        } else {
+          setTitle(preferredHtml.path.replace(/\.[^/.]+$/, ''));
         }
       }
     } else if (incomingItems[0]) {
       setActiveFilePath(incomingItems[0].path);
+      if (!isEditing && (title === 'Projek Fail Baharu' || title === 'Laman HTML Baharu' || !title.trim())) {
+        if (shareSameRoot && firstRoot) {
+          setTitle(firstRoot);
+        } else {
+          const baseName = incomingItems[0].path.split('/').pop() || incomingItems[0].path;
+          setTitle(baseName);
+        }
+      }
     }
 
     if (oversized.length > 0) {
-      setErrorMsg(`Sebahagian fail diabaikan kerana melebihi had 900 KB per fail: ${oversized.slice(0, 3).join(', ')}`);
+      setErrorMsg(`Sebahagian fail diabaikan kerana melebihi had saiz (~700 KB binari / 920 KB teks): ${oversized.slice(0, 3).join(', ')}`);
     } else {
       setErrorMsg(null);
     }
@@ -420,7 +425,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
         sizeBytes: new Blob([tf.content]).size,
       }));
       setFiles(templateFiles);
-      const nextEntry = findDefaultHtmlPath(templateFiles);
+      const nextEntry = findDefaultEntryPath(templateFiles);
       setEntryFile(nextEntry);
       setActiveFilePath(nextEntry);
     } else {
@@ -438,6 +443,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       setEntryFile('index.html');
       setActiveFilePath('index.html');
     }
+    setIsStarterPristine(false);
     setTitle(tmpl.name);
     setShowTemplates(false);
     setErrorMsg(null);
@@ -447,7 +453,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     e.preventDefault();
     const cleanPath = normalizeProjectPath(newFileName);
     if (!cleanPath) {
-      setErrorMsg('Sila masukkan nama fail yang sah (cth: about.html atau css/style.css).');
+      setErrorMsg('Sila masukkan nama fail yang sah (cth: about.html, data.json, catatan.txt).');
       return;
     }
     if (files.some((f) => f.path.toLowerCase() === cleanPath.toLowerCase())) {
@@ -470,6 +476,8 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       starterContent = '// Skrip JavaScript baharu\n';
     } else if (cleanPath.endsWith('.json')) {
       starterContent = '{\n  "name": "data"\n}\n';
+    } else if (cleanPath.endsWith('.md')) {
+      starterContent = '# Tajuk Dokumen\n\nTulis kandungan markdown di sini.\n';
     }
 
     const newItem: ProjectFileItem = {
@@ -483,25 +491,24 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
     setFiles((prev) => [...prev, newItem]);
     setActiveFilePath(cleanPath);
+    setIsStarterPristine(false);
     setAddingFile(false);
     setNewFileName('');
     setErrorMsg(null);
   };
 
   const handleDeleteFile = (pathToDelete: string) => {
-    const target = files.find((f) => f.path === pathToDelete);
-    if (!target) return;
-
-    if (isHtmlFile(pathToDelete) && htmlFileCount <= 1) {
-      setErrorMsg('Projek mesti mempunyai sekurang-kurangnya satu fail HTML (.html / .htm).');
+    if (files.length <= 1) {
+      setErrorMsg('Projek mesti mempunyai sekurang-kurangnya satu fail.');
       return;
     }
 
     const remaining = files.filter((f) => f.path !== pathToDelete);
     setFiles(remaining);
+    setIsStarterPristine(false);
 
     if (entryFile === pathToDelete) {
-      const nextEntry = findDefaultHtmlPath(remaining);
+      const nextEntry = findDefaultEntryPath(remaining);
       setEntryFile(nextEntry);
     }
     if (activeFilePath === pathToDelete) {
@@ -512,6 +519,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
   const handleActiveContentChange = (nextContent: string) => {
     if (!activeFile) return;
+    setIsStarterPristine(false);
     const nextSize = new Blob([nextContent]).size;
     setFiles((prev) =>
       prev.map((f) =>
@@ -528,11 +536,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       return;
     }
     if (files.length === 0) {
-      setErrorMsg('Sila tambah sekurang-kurangnya satu fail HTML.');
-      return;
-    }
-    if (!files.some((f) => isHtmlFile(f.path))) {
-      setErrorMsg('Projek mesti mengandungi sekurang-kurangnya satu fail .html atau .htm.');
+      setErrorMsg('Sila tambah atau muat naik sekurang-kurangnya satu fail.');
       return;
     }
     if (files.length > MAX_FILES_PER_PROJECT) {
@@ -542,7 +546,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
     const oversizedFile = files.find((f) => f.content.length > MAX_SINGLE_FILE_CHARS);
     if (oversizedFile) {
-      setErrorMsg(`Fail "${oversizedFile.path}" terlalu besar (${formatBytes(oversizedFile.sizeBytes)}). Had maksimum ialah 900 KB setiap fail.`);
+      setErrorMsg(`Fail "${oversizedFile.path}" terlalu besar (${formatBytes(oversizedFile.sizeBytes)}). Had maksimum ialah ~900 KB per fail.`);
       return;
     }
 
@@ -595,10 +599,11 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
 
   const renderFileIcon = (file: ProjectFileItem) => {
     if (isHtmlFile(file.path)) return <FileCode2 className="w-3.5 h-3.5 text-indigo-400 shrink-0" />;
-    if (file.isBinary || file.mimeType.startsWith('image/')) return <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
+    if (file.mimeType.startsWith('image/')) return <ImageIcon className="w-3.5 h-3.5 text-emerald-400 shrink-0" />;
     if (file.path.endsWith('.css')) return <FileText className="w-3.5 h-3.5 text-cyan-400 shrink-0" />;
     if (file.path.endsWith('.js') || file.path.endsWith('.mjs')) return <FileCode2 className="w-3.5 h-3.5 text-amber-400 shrink-0" />;
-    return <FileIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />;
+    if (!file.isBinary) return <FileText className="w-3.5 h-3.5 text-slate-300 shrink-0" />;
+    return <FileIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />;
   };
 
   const renderFileExplorer = () => (
@@ -614,7 +619,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           type="button"
           onClick={() => setAddingFile((v) => !v)}
           className="px-2 py-1 text-[11px] font-semibold bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 rounded-lg transition flex items-center gap-1 whitespace-nowrap shrink-0"
-          title="Tambah fail baharu (HTML, CSS, JS, JSON)"
+          title="Tambah fail teks baharu (HTML, CSS, JS, JSON, TXT, MD, dll)"
         >
           <Plus className="w-3 h-3" />
           Fail Baharu
@@ -627,7 +632,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
             type="text"
             value={newFileName}
             onChange={(e) => setNewFileName(e.target.value)}
-            placeholder="cth: tentang.html atau css/app.css"
+            placeholder="cth: nota.txt, data.json, about.html"
             autoFocus
             className="w-full px-2.5 py-1.5 bg-slate-950 border border-slate-700 rounded-lg text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono"
           />
@@ -659,7 +664,6 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
           sortedFiles.map((file) => {
             const isSelected = activeFile?.path === file.path;
             const isEntry = file.path === entryFile;
-            const isHtml = isHtmlFile(file.path);
             return (
               <div
                 key={file.path}
@@ -686,7 +690,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
                 </div>
 
                 <div className="flex items-center gap-0.5 shrink-0">
-                  {isHtml && !isEntry && (
+                  {!isEntry && (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -694,7 +698,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
                         setEntryFile(file.path);
                       }}
                       className="p-1 text-slate-500 hover:text-emerald-400 opacity-0 group-hover:opacity-100 transition"
-                      title="Jadikan sebagai halaman utama (entry)"
+                      title="Jadikan sebagai fail utama (dibuka dahulu)"
                     >
                       <Home className="w-3 h-3" />
                     </button>
@@ -718,7 +722,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
       </div>
 
       <div className="px-3 py-2 bg-slate-900/60 border-t border-slate-800 text-[10px] text-slate-500 flex items-center justify-between font-mono">
-        <span>{htmlFileCount} HTML</span>
+        <span>{files.length} fail</span>
         <span>{formatBytes(totalProjectBytes)}</span>
       </div>
     </div>
@@ -728,7 +732,15 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
     if (!activeFile) {
       return (
         <div className="flex-1 flex items-center justify-center bg-slate-950 border border-slate-800 rounded-2xl text-xs text-slate-500">
-          Pilih atau muat naik fail untuk mula mengedit.
+          Pilih atau muat naik apa-apa jenis fail untuk mula.
+        </div>
+      );
+    }
+
+    if (activeFile.isBinary) {
+      return (
+        <div className="flex-1 flex flex-col bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden min-w-0">
+          <UniversalFileViewer file={activeFile} />
         </div>
       );
     }
@@ -744,7 +756,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {isHtmlFile(activeFile.path) && activeFile.path !== entryFile && (
+            {activeFile.path !== entryFile && (
               <button
                 type="button"
                 onClick={() => setEntryFile(activeFile.path)}
@@ -754,43 +766,18 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               </button>
             )}
             <span className="hidden sm:inline text-slate-500 text-[11px]">
-              Tarik & lepas banyak fail atau folder ke sini
+              Menyokong semua jenis fail · Tarik & lepas ke sini
             </span>
           </div>
         </div>
 
-        {activeFile.isBinary ? (
-          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4 overflow-auto">
-            {activeFile.mimeType.startsWith('image/') ? (
-              <img
-                src={activeFile.content}
-                alt={activeFile.path}
-                className="max-h-72 max-w-full rounded-xl border border-slate-800 bg-slate-900 object-contain p-2"
-              />
-            ) : (
-              <div className="w-16 h-16 rounded-2xl bg-slate-900 border border-slate-800 flex items-center justify-center">
-                <FileIcon className="w-8 h-8 text-slate-400" />
-              </div>
-            )}
-            <div className="space-y-1">
-              <p className="text-xs font-semibold text-slate-200 font-mono">{activeFile.path}</p>
-              <p className="text-[11px] text-slate-400">
-                Aset binari ({activeFile.mimeType}) · {formatBytes(activeFile.sizeBytes)}
-              </p>
-              <p className="text-[11px] text-slate-500">
-                Fail ini dipautkan secara automatik dalam pratinjau dan laman awam.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <textarea
-            value={activeFile.content}
-            onChange={(e) => handleActiveContentChange(e.target.value)}
-            placeholder="Tampal atau taip kod fail di sini..."
-            className="flex-1 w-full p-4 font-mono text-xs sm:text-sm bg-transparent text-slate-100 resize-none focus:outline-none selection:bg-indigo-600 selection:text-white leading-relaxed"
-            spellCheck={false}
-          />
-        )}
+        <textarea
+          value={activeFile.content}
+          onChange={(e) => handleActiveContentChange(e.target.value)}
+          placeholder="Tampal atau taip kandungan fail di sini..."
+          className="flex-1 w-full p-4 font-mono text-xs sm:text-sm bg-transparent text-slate-100 resize-none focus:outline-none selection:bg-indigo-600 selection:text-white leading-relaxed"
+          spellCheck={false}
+        />
       </div>
     );
   };
@@ -813,8 +800,8 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
         {isDragActive && (
           <div className="absolute inset-0 z-30 bg-indigo-950/80 backdrop-blur-sm flex flex-col items-center justify-center border-2 border-dashed border-indigo-400 rounded-2xl pointer-events-none">
             <Upload className="w-12 h-12 text-indigo-300 mb-3" />
-            <p className="text-base font-bold text-white">Lepaskan fail atau folder di sini</p>
-            <p className="text-xs text-indigo-200 mt-1">Menyokong banyak fail HTML, CSS, JS, JSON & gambar serentak</p>
+            <p className="text-base font-bold text-white">Lepaskan mana-mana fail atau folder di sini</p>
+            <p className="text-xs text-indigo-200 mt-1">Semua jenis fail disokong (HTML, PDF, ZIP, Gambar, Video, Audio, Dokumen, Kod)</p>
           </div>
         )}
 
@@ -826,7 +813,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-base font-bold text-white flex items-center gap-2 flex-wrap">
-                <span>{isEditing ? 'Kemaskini Projek Web' : 'Deploy Projek Multi-Fail Baharu'}</span>
+                <span>{isEditing ? 'Kemaskini Projek & Fail' : 'Deploy Fail atau Projek Baharu'}</span>
                 {isEditing && (
                   <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
                     URL Dikekalkan
@@ -835,8 +822,8 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               </h2>
               <p className="text-xs text-slate-400 truncate">
                 {isEditing
-                  ? 'Kemaskini mana-mana fail HTML, CSS, JS atau aset tanpa mengubah pautan awam sedia ada.'
-                  : 'Muat naik satu atau banyak fail HTML, CSS, JS & gambar untuk satu pautan domain rawak.'}
+                  ? 'Kemaskini mana-mana fail tanpa mengubah pautan awam sedia ada.'
+                  : 'Muat naik sebarang jenis fail (HTML, PDF, Gambar, Video, Audio, ZIP, Kod & lain-lain) dengan URL rawak.'}
               </p>
             </div>
           </div>
@@ -918,19 +905,18 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="cth: Laman Web Saya"
+              placeholder="cth: Projek atau Fail Saya"
               className="w-full bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 text-slate-200 text-xs focus:outline-none focus:border-indigo-500"
             />
           </div>
 
-          {/* Multi-file, Folder upload & templates buttons */}
+          {/* Universal multi-file, Folder upload & templates buttons */}
           <div className="flex items-center gap-2 flex-wrap">
             <input
               type="file"
               ref={fileInputRef}
               onChange={handleFilesSelected}
               multiple
-              accept=".html,.htm,.css,.js,.mjs,.json,.svg,.txt,.md,.xml,.png,.jpg,.jpeg,.gif,.webp,.ico,.bmp,.avif"
               className="hidden"
             />
             <input
@@ -945,10 +931,10 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg transition whitespace-nowrap"
-              title="Pilih satu atau banyak fail HTML, CSS, JS atau gambar"
+              title="Pilih satu atau banyak fail dari sebarang format"
             >
               <Upload className="w-3.5 h-3.5 text-cyan-400" />
-              Muat Naik Banyak Fail
+              Muat Naik Fail (Semua Jenis)
             </button>
             <button
               type="button"
@@ -1035,7 +1021,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
               <PreviewPane
                 files={files}
                 entryFile={entryFile}
-                activePagePath={activeFile && isHtmlFile(activeFile.path) ? activeFile.path : entryFile}
+                activePagePath={activeFile?.path || entryFile}
                 onPageChange={(nextPath) => {
                   if (files.some((f) => f.path === nextPath)) {
                     setActiveFilePath(nextPath);
@@ -1057,7 +1043,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
                   <PreviewPane
                     files={files}
                     entryFile={entryFile}
-                    activePagePath={activeFile && isHtmlFile(activeFile.path) ? activeFile.path : entryFile}
+                    activePagePath={activeFile?.path || entryFile}
                     onPageChange={(nextPath) => {
                       if (files.some((f) => f.path === nextPath)) {
                         setActiveFilePath(nextPath);
@@ -1080,7 +1066,7 @@ export const SiteEditorModal: React.FC<SiteEditorModalProps> = ({
             <span>
               {isEditing
                 ? `${files.length} fail (${formatBytes(totalProjectBytes)}) · Perubahan akan aktif pada URL yang sama.`
-                : `${files.length} fail (${formatBytes(totalProjectBytes)}) · Halaman utama: ${entryFile}`}
+                : `${files.length} fail (${formatBytes(totalProjectBytes)}) · Fail utama: ${entryFile}`}
             </span>
           </div>
 

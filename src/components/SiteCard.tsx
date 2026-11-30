@@ -14,7 +14,7 @@ import {
   Layers
 } from 'lucide-react';
 import { type DeployedSite, getSiteFiles } from '../firebase';
-import { bundleProjectHtml } from '../projectBundler';
+import { bundleProjectHtml, downloadProjectFile, isHtmlFile } from '../projectBundler';
 import { formatBytes, formatDateRelative, getDisplayDomain } from '../utils';
 
 interface SiteCardProps {
@@ -39,6 +39,8 @@ export const SiteCard: React.FC<SiteCardProps> = ({
   const publicUrl = getPublicUrl(site.slug);
   const displayDomain = getDisplayDomain(site.slug);
   const fileCount = site.fileCount || 1;
+  const entryPath = site.entryFile || 'index.html';
+  const entryIsHtml = isHtmlFile(entryPath);
 
   const handleCopyUrl = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -52,20 +54,37 @@ export const SiteCard: React.FC<SiteCardProps> = ({
     if (downloading) return;
     try {
       setDownloading(true);
-      let contentToDownload = site.htmlContent;
-      if (fileCount > 1) {
-        const files = await getSiteFiles(site, site.ownerId);
-        contentToDownload = bundleProjectHtml(files, site.entryFile).bundledHtml;
+      if (fileCount === 1 && entryIsHtml && site.htmlContent) {
+        const blob = new Blob([site.htmlContent], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${site.slug}.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
       }
-      const blob = new Blob([contentToDownload], { type: 'text/html' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${site.slug}.html`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+
+      const files = await getSiteFiles(site, site.ownerId);
+      const entryItem = files.find((f) => f.path === entryPath) || files[0];
+      if (!entryItem) return;
+
+      if (isHtmlFile(entryItem.path) && files.length > 1) {
+        const bundled = bundleProjectHtml(files, entryItem.path).bundledHtml;
+        const blob = new Blob([bundled], { type: 'text/html' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${site.slug}.html`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      } else {
+        downloadProjectFile(entryItem, site.slug);
+      }
     } catch (err) {
       console.error('Download error:', err);
     } finally {
@@ -105,7 +124,7 @@ export const SiteCard: React.FC<SiteCardProps> = ({
 
         {/* Metadata info */}
         <div className="flex flex-wrap items-center gap-y-1 gap-x-2.5 text-[11px] text-slate-500 pt-1">
-          {fileCount > 1 && (
+          {fileCount > 1 ? (
             <>
               <span className="flex items-center gap-1 font-mono text-indigo-300">
                 <Layers className="w-3 h-3 text-indigo-400" />
@@ -113,7 +132,14 @@ export const SiteCard: React.FC<SiteCardProps> = ({
               </span>
               <span>·</span>
             </>
-          )}
+          ) : !entryIsHtml ? (
+            <>
+              <span className="font-mono text-cyan-300 truncate max-w-[120px]" title={entryPath}>
+                {entryPath}
+              </span>
+              <span>·</span>
+            </>
+          ) : null}
           <span className="flex items-center gap-1 font-mono">
             <HardDrive className="w-3 h-3 text-slate-400" />
             {formatBytes(site.fileSizeBytes)}

@@ -54,7 +54,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 HostDeploy
               </span>
               <span className="text-[11px] font-mono px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                HTML Hosting
+                Web & File Hosting
               </span>
             </div>
           </div>
@@ -83,7 +83,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-xl transition shadow-lg shadow-indigo-600/20 whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                Deploy HTML Baharu
+                Deploy Fail Baharu
               </button>
 
               {/* User profile dropdown info */}
