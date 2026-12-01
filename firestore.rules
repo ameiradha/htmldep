@@ -54,14 +54,20 @@ service cloud.firestore {
         'sizeBytes', 'ownerId', 'isPublished', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'id', 'siteId', 'path', 'content', 'chunkCount', 'mimeType', 'isBinary',
-        'sizeBytes', 'ownerId', 'isPublished', 'createdAt', 'updatedAt'
+        'id', 'siteId', 'path', 'content', 'chunkCount',
+        'storageProvider', 'driveFileId', 'driveFolderId', 'driveWebViewLink', 'driveWebContentLink',
+        'mimeType', 'isBinary', 'sizeBytes', 'ownerId', 'isPublished', 'createdAt', 'updatedAt'
       ]) &&
       (!('id' in data) || isValidId(data.id)) &&
       data.siteId is string && data.siteId == siteId &&
       data.path is string && data.path.size() > 0 && data.path.size() <= 255 &&
       data.content is string && data.content.size() <= 950000 &&
       (!('chunkCount' in data) || (data.chunkCount is number && data.chunkCount >= 0)) &&
+      (!('storageProvider' in data) || (data.storageProvider is string && data.storageProvider.size() <= 32)) &&
+      (!('driveFileId' in data) || (data.driveFileId is string && data.driveFileId.size() <= 128)) &&
+      (!('driveFolderId' in data) || (data.driveFolderId is string && data.driveFolderId.size() <= 128)) &&
+      (!('driveWebViewLink' in data) || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 500)) &&
+      (!('driveWebContentLink' in data) || (data.driveWebContentLink is string && data.driveWebContentLink.size() <= 500)) &&
       data.mimeType is string && data.mimeType.size() > 0 && data.mimeType.size() <= 100 &&
       data.isBinary is bool &&
       data.sizeBytes is number && data.sizeBytes >= 0 &&
@@ -88,19 +94,13 @@ service cloud.firestore {
     }
 
     match /sites/{siteId} {
-      // 1. Single document read:
-      // Instant public access for published sites, or owner can view their own site
       allow get: if isValidId(siteId) && (
         resource.data.isPublished == true ||
         (isSignedIn() && resource.data.ownerId == request.auth.uid)
       );
 
-      // 2. List query:
-      // Strictly secured to owner only! Users cannot see or list other users' projects.
       allow list: if isSignedIn() && resource.data.ownerId == request.auth.uid;
 
-      // 3. Create site:
-      // Signed in user creating their own site with strictly valid schema and server timestamp
       allow create: if isSignedIn() &&
         isValidId(siteId) &&
         isValidSite(incoming()) &&
@@ -108,8 +108,6 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
 
-      // 4. Update site:
-      // Preserves URL slug, ownerId, createdAt while updating project files metadata, version, updatedAt
       allow update: if isSignedIn() &&
         isValidId(siteId) &&
         isValidSite(incoming()) &&
@@ -123,20 +121,16 @@ service cloud.firestore {
           'fileSizeBytes', 'version', 'description', 'updatedAt'
         ]);
 
-      // 5. Delete site:
-      // Owner only
       allow delete: if isSignedIn() &&
         isValidId(siteId) &&
         existing().ownerId == request.auth.uid;
 
-      // Subcollection for multi-file and universal project assets
       match /files/{fileId} {
         allow get: if isValidId(siteId) && isValidId(fileId) && (
           get(/databases/$(database)/documents/sites/$(siteId)).data.isPublished == true ||
           (isSignedIn() && get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid)
         );
 
-        // Query-enforced list without get() calls
         allow list: if resource.data.isPublished == true ||
           (isSignedIn() && resource.data.ownerId == request.auth.uid);
 
@@ -159,7 +153,9 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'path', 'content', 'chunkCount', 'mimeType', 'isBinary', 'sizeBytes', 'isPublished', 'updatedAt'
+            'path', 'content', 'chunkCount',
+            'storageProvider', 'driveFileId', 'driveFolderId', 'driveWebViewLink', 'driveWebContentLink',
+            'mimeType', 'isBinary', 'sizeBytes', 'isPublished', 'updatedAt'
           ]);
 
         allow delete: if isSignedIn() &&
@@ -168,14 +164,12 @@ service cloud.firestore {
           existing().ownerId == request.auth.uid &&
           get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid;
 
-        // Subcollection for ordered file chunks (supports unlimited file sizes across documents)
         match /chunks/{chunkId} {
           allow get: if isValidId(siteId) && isValidId(fileId) && isValidId(chunkId) && (
             get(/databases/$(database)/documents/sites/$(siteId)).data.isPublished == true ||
             (isSignedIn() && get(/databases/$(database)/documents/sites/$(siteId)).data.ownerId == request.auth.uid)
           );
 
-          // Query-enforced list without get() calls
           allow list: if resource.data.isPublished == true ||
             (isSignedIn() && resource.data.ownerId == request.auth.uid);
 
@@ -215,7 +209,6 @@ service cloud.firestore {
       }
     }
 
-    // Test connection doc path
     match /test/connection {
       allow read: if true;
     }

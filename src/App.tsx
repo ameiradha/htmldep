@@ -10,18 +10,27 @@ import {
   RefreshCw, 
   HardDrive, 
   FileCode2, 
-  Layers, 
-  LogIn, 
   CheckCircle2, 
   ExternalLink,
   Eye,
   AlertCircle,
   X
 } from 'lucide-react';
-import { auth, getUserSites, getSiteFiles, deleteSite, loginWithGoogle, getAuthErrorMessage, type DeployedSite } from './firebase';
+import {
+  auth,
+  getUserSites,
+  getSiteFiles,
+  deleteSite,
+  loginWithGoogle,
+  connectGoogleDrive,
+  getDriveAccessToken,
+  subscribeDriveTokenChange,
+  getAuthErrorMessage,
+  type DeployedSite
+} from './firebase';
 import { type ProjectFileItem } from './projectBundler';
 import { formatBytes, getPublicSiteUrl, getDisplayDomain, extractSlugFromLocation, getPlatformLabel } from './utils';
-import { Navbar } from './components/Navbar';
+import { Navbar, GoogleLogoIcon } from './components/Navbar';
 import { SiteCard } from './components/SiteCard';
 import { SiteEditorModal } from './components/SiteEditorModal';
 import { PublicSiteViewer } from './components/PublicSiteViewer';
@@ -33,6 +42,7 @@ import { DeployGuideModal } from './components/DeployGuideModal';
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
+  const [driveConnected, setDriveConnected] = useState<boolean>(() => Boolean(getDriveAccessToken()));
   const [sites, setSites] = useState<DeployedSite[]>([]);
   const [loadingSites, setLoadingSites] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -82,18 +92,26 @@ export default function App() {
     };
   }, []);
 
-  // Listen to Firebase Auth state
+  // Listen to Firebase Auth state & in-memory Google Drive token state
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    setDriveConnected(Boolean(getDriveAccessToken()));
+    const unsubscribeDrive = subscribeDriveTokenChange((connected) => {
+      setDriveConnected(connected);
+    });
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
       setCurrentUser(user);
       setLoadingAuth(false);
+      setDriveConnected(Boolean(getDriveAccessToken()));
       if (user) {
         loadSites(user.uid);
       } else {
         setSites([]);
       }
     });
-    return () => unsubscribe();
+    return () => {
+      unsubscribeDrive();
+      unsubscribeAuth();
+    };
   }, []);
 
   const loadSites = async (userId: string) => {
@@ -163,13 +181,17 @@ export default function App() {
     if (!currentUser) return;
     try {
       setDeleting(true);
-      await deleteSite(siteId, currentUser.uid);
+      let token = getDriveAccessToken();
+      if (!token) {
+        token = await connectGoogleDrive();
+      }
+      await deleteSite(siteId, currentUser.uid, token);
       setSites((prev) => prev.filter((s) => s.id !== siteId));
       setDeleteModalSite(null);
-      showToast('Laman berjaya dipadam.');
+      showToast('Projek & fail Google Drive berjaya dipadam.');
     } catch (err) {
       console.error('Delete error:', err);
-      showToast('Gagal memadam laman. Sila cuba lagi.');
+      showToast(getAuthErrorMessage(err));
     } finally {
       setDeleting(false);
     }
@@ -209,6 +231,7 @@ export default function App() {
         loadingAuth={loadingAuth}
         onOpenCreateModal={handleOpenCreate}
         siteCount={sites.length}
+        driveConnected={driveConnected}
         onAuthError={(msg) => setAuthErrorMsg(msg)}
       />
 
@@ -259,7 +282,7 @@ export default function App() {
               </h1>
 
               <p className="text-slate-400 text-sm sm:text-base leading-relaxed max-w-2xl mx-auto">
-                Muat naik projek HTML, CSS, JS, PDF, gambar, video, audio, ZIP, atau dokumen lain dan dapatkan pautan domain rawak untuk akses awam serta-merta di Vercel, Netlify, atau Firebase.
+                Muat naik projek HTML, CSS, JS, PDF, gambar, video, audio, ZIP, atau dokumen lain terus ke Google Drive masing-masing dan dapatkan pautan domain rawak untuk akses awam serta-merta di Vercel, Netlify, atau Firebase.
               </p>
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 pt-2">
@@ -273,9 +296,9 @@ export default function App() {
                       setAuthErrorMsg(getAuthErrorMessage(e));
                     }
                   }}
-                  className="w-full sm:w-auto px-6 py-3.5 bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold rounded-xl shadow-xl shadow-indigo-600/25 transition flex items-center justify-center gap-2.5"
+                  className="w-full sm:w-auto px-6 py-3.5 bg-white hover:bg-slate-100 text-slate-900 text-sm font-semibold rounded-xl shadow-xl transition flex items-center justify-center gap-2.5"
                 >
-                  <LogIn className="w-4 h-4" />
+                  <GoogleLogoIcon className="w-4 h-4" />
                   Log Masuk dengan Google Sekarang
                 </button>
               </div>
@@ -287,9 +310,9 @@ export default function App() {
                 <div className="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-400 flex items-center justify-center">
                   <ShieldCheck className="w-5 h-5" />
                 </div>
-                <h3 className="text-base font-bold text-white">Privasi Akaun Google</h3>
+                <h3 className="text-base font-bold text-white">Storan Google Drive Masing-masing</h3>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Fail HTML anda diselaraskan secara selamat mengikut akaun Google peribadi anda. Pengguna lain tidak boleh melihat atau mengusik fail di dashboard anda.
+                  Fail anda disimpan terus dalam akaun Google Drive peribadi anda tanpa had saiz pangkalan data. Pengguna lain tidak boleh mengakses dashboard anda.
                 </p>
               </div>
 
@@ -356,7 +379,7 @@ export default function App() {
                   <HardDrive className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="text-xs text-slate-400">Jumlah Ruang HTML</div>
+                  <div className="text-xs text-slate-400">Jumlah Saiz Fail (Google Drive)</div>
                   <div className="text-lg font-bold text-white font-mono">{formatBytes(totalSizeBytes)}</div>
                 </div>
               </div>

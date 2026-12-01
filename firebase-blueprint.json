@@ -22,7 +22,7 @@
         },
         "htmlContent": {
           "type": "string",
-          "description": "Optional inline entry HTML content (empty string when entry file is non-HTML or chunked)",
+          "description": "Optional inline entry HTML content (empty string when entry file is non-HTML or stored in Google Drive)",
           "maxLength": 1048576
         },
         "entryFile": {
@@ -86,7 +86,7 @@
     },
     "SiteFile": {
       "title": "SiteFile",
-      "description": "An individual file (any format) belonging to a deployed site project, stored inline or chunked across sub-documents",
+      "description": "An individual file (any format) belonging to a deployed site project, stored in the owner's Google Drive or Firestore",
       "type": "object",
       "properties": {
         "id": {
@@ -106,12 +106,37 @@
         },
         "content": {
           "type": "string",
-          "description": "Inline content when small enough for one document, or empty string when stored in chunks",
+          "description": "Inline content when stored in Firestore, or empty string when stored in Google Drive or chunks",
           "maxLength": 950000
         },
         "chunkCount": {
           "type": "number",
-          "description": "Number of chunks in the chunks subcollection (0 when stored inline)"
+          "description": "Number of chunks in the chunks subcollection (0 when stored in Google Drive or inline)"
+        },
+        "storageProvider": {
+          "type": "string",
+          "description": "Where the file payload lives ('google-drive' or 'firestore')",
+          "maxLength": 32
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Google Drive file ID in the owner's Drive",
+          "maxLength": 128
+        },
+        "driveFolderId": {
+          "type": "string",
+          "description": "Google Drive parent folder ID for the project",
+          "maxLength": 128
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "description": "Google Drive webViewLink for viewing",
+          "maxLength": 500
+        },
+        "driveWebContentLink": {
+          "type": "string",
+          "description": "Google Drive webContentLink for direct download",
+          "maxLength": 500
         },
         "mimeType": {
           "type": "string",
@@ -120,7 +145,7 @@
         },
         "isBinary": {
           "type": "boolean",
-          "description": "Whether content is stored as a base64 data URL"
+          "description": "Whether the file is binary"
         },
         "sizeBytes": {
           "type": "number",
@@ -160,7 +185,7 @@
     },
     "SiteFileChunk": {
       "title": "SiteFileChunk",
-      "description": "Ordered slice of a large file allowing arbitrary/unlimited file sizes across Firestore documents",
+      "description": "Ordered slice of a large file stored in Firestore when not backed by Google Drive",
       "type": "object",
       "properties": {
         "id": {
@@ -225,11 +250,11 @@
     },
     "/sites/{siteId}/files/{fileId}": {
       "schema": "SiteFile",
-      "description": "Stores individual files (any format) belonging to a site project"
+      "description": "Stores metadata & Google Drive file references (or inline content) for individual files belonging to a site project"
     },
     "/sites/{siteId}/files/{fileId}/chunks/{chunkId}": {
       "schema": "SiteFileChunk",
-      "description": "Stores ordered chunks for large files exceeding single-document Firestore limits"
+      "description": "Legacy/fallback ordered chunks for files stored directly in Firestore"
     }
   }
 }

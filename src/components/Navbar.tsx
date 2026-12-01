@@ -19,6 +19,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   onAuthError
 }) => {
   const [loggingIn, setLoggingIn] = React.useState(false);
+  const [avatarError, setAvatarError] = React.useState(false);
+
+  React.useEffect(() => {
+    setAvatarError(false);
+  }, [user?.photoURL]);
 
   const handleLogin = async () => {
     try {
@@ -88,12 +93,14 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               {/* User profile dropdown info */}
               <div className="flex items-center gap-2 pl-2 border-l border-slate-800">
-                {user.photoURL ? (
+                {user.photoURL && !avatarError ? (
                   <img
                     src={user.photoURL}
                     alt={user.displayName || 'Pengguna'}
                     className="w-8 h-8 rounded-full ring-2 ring-indigo-500/30 object-cover"
+                    crossOrigin="anonymous"
                     referrerPolicy="no-referrer"
+                    onError={() => setAvatarError(true)}
                   />
                 ) : (
                   <div className="w-8 h-8 rounded-full bg-indigo-700 text-white flex items-center justify-center font-bold text-xs">

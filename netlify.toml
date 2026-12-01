@@ -21,3 +21,5 @@
   for = "/*"
   [headers.values]
     Permissions-Policy = "web-share=*"
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Embedder-Policy = "require-corp"

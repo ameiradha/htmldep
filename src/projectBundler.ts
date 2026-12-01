@@ -1,10 +1,16 @@
 export interface ProjectFileItem {
   id: string;
   path: string; // e.g., "index.html", "pages/about.html", "docs/manual.pdf", "images/logo.png"
-  content: string; // Raw text or base64 Data URL for binary assets
+  content: string; // Raw text or base64 Data URL (may be empty for large binary or Drive-backed files)
   mimeType: string;
   isBinary: boolean;
   sizeBytes: number;
+  rawBlob?: Blob; // Client-side binary Blob for zero-bloat Drive upload & preview
+  storageProvider?: 'google-drive' | 'firestore';
+  driveFileId?: string;
+  driveFolderId?: string;
+  driveWebViewLink?: string;
+  driveWebContentLink?: string;
 }
 
 const KNOWN_TEXT_EXTENSIONS = new Set([
@@ -60,7 +66,7 @@ export function resolveRelativePath(baseHtmlPath: string, targetRef: string): st
     return normalizeProjectPath(cleanRef);
   }
   const baseParts = normalizeProjectPath(baseHtmlPath).split('/');
-  baseParts.pop(); // remove filename to get directory
+  baseParts.pop();
   const combined = [...baseParts, cleanRef].join('/');
   return normalizeProjectPath(combined);
 }
@@ -114,13 +120,9 @@ export function isBinaryAsset(fileName: string, mimeType = ''): boolean {
   ) {
     return true;
   }
-  return true; // Safer default when unknown synchronously
+  return true;
 }
 
-/**
- * Inspects file metadata and (if unknown extension) the first 4KB bytes
- * to reliably determine whether ANY uploaded file should be stored as binary Data URL or editable text.
- */
 export async function detectIsBinaryFile(file: File, path: string): Promise<boolean> {
   const ext = getExtension(path);
   const mime = (file.type || '').toLowerCase();
@@ -141,7 +143,6 @@ export async function detectIsBinaryFile(file: File, path: string): Promise<bool
     return true;
   }
 
-  // Fallback: inspect first 4KB for NUL bytes or non-UTF-8 sequences
   try {
     const buffer = await file.slice(0, 4096).arrayBuffer();
     const bytes = new Uint8Array(buffer);
@@ -226,7 +227,10 @@ export function guessMimeType(fileName: string, reportedType = ''): string {
 
 export function getFileDataUrl(file: ProjectFileItem): string {
   if (file.isBinary) {
-    return file.content;
+    if (file.content) return file.content;
+    if (file.driveWebContentLink) return file.driveWebContentLink;
+    if (file.driveFileId) return `https://drive.google.com/uc?id=${file.driveFileId}&export=download`;
+    return '';
   }
   if (file.mimeType === 'image/svg+xml' || file.path.toLowerCase().endsWith('.svg')) {
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(file.content)}`;
@@ -235,6 +239,9 @@ export function getFileDataUrl(file: ProjectFileItem): string {
 }
 
 export function fileToBlob(file: ProjectFileItem): Blob {
+  if (file.rawBlob) {
+    return file.rawBlob;
+  }
   if (file.isBinary && file.content.startsWith('data:')) {
     const commaIdx = file.content.indexOf(',');
     if (commaIdx !== -1) {
@@ -250,10 +257,24 @@ export function fileToBlob(file: ProjectFileItem): Blob {
       return new Blob([bytes], { type: mime });
     }
   }
-  return new Blob([file.content], { type: file.mimeType || 'text/plain;charset=utf-8' });
+  return new Blob([file.content || ''], { type: file.mimeType || 'text/plain;charset=utf-8' });
 }
 
 export function downloadProjectFile(file: ProjectFileItem, fallbackName?: string): void {
+  if (!file.rawBlob && !file.content && (file.driveWebContentLink || file.driveFileId)) {
+    const directUrl =
+      file.driveWebContentLink || `https://drive.google.com/uc?id=${file.driveFileId}&export=download`;
+    const a = document.createElement('a');
+    a.href = directUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.download = file.path.split('/').pop() || fallbackName || 'file';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return;
+  }
+
   const blob = fileToBlob(file);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -306,7 +327,8 @@ function resolveCssUrls(
     if (isExternalOrSpecialUrl(rawUrl)) return full;
     const matched = findMatchingFile(fileMap, cssFilePath, rawUrl);
     if (!matched) return full;
-    return `url("${getFileDataUrl(matched)}")`;
+    const dataUrl = getFileDataUrl(matched);
+    return dataUrl ? `url("${dataUrl}")` : full;
   });
 }
 
@@ -323,10 +345,6 @@ export function findDefaultEntryPath(files: ProjectFileItem[], preferredEntry?: 
 
 export const findDefaultHtmlPath = findDefaultEntryPath;
 
-/**
- * Bundles an HTML page together with all referenced CSS, JS, images, and local fetch targets
- * so multi-file and multi-HTML projects render seamlessly inside sandboxed iframes.
- */
 export function bundleProjectHtml(
   files: ProjectFileItem[],
   activeHtmlPath?: string
@@ -355,7 +373,6 @@ export function bundleProjectHtml(
 
   let html = targetFile.content;
 
-  // 1. Inline <link rel="stylesheet" href="...">
   html = html.replace(/<link\b([^>]*?)>/gi, (fullTag, attrs) => {
     const relMatch = attrs.match(/\brel\s*=\s*(['"])([^'"]*)\1/i);
     const hrefMatch = attrs.match(/\bhref\s*=\s*(['"])([^'"]*)\1/i);
@@ -374,10 +391,9 @@ export function bundleProjectHtml(
     }
 
     const dataUrl = getFileDataUrl(matched);
-    return fullTag.replace(hrefMatch[0], `href="${dataUrl}"`);
+    return dataUrl ? fullTag.replace(hrefMatch[0], `href="${dataUrl}"`) : fullTag;
   });
 
-  // 2. Inline <script src="..."></script>
   html = html.replace(/<script\b([^>]*?)\bsrc\s*=\s*(['"])([^'"]+)\2([^>]*)>\s*<\/script>/gi, (fullTag, beforeAttrs, _quote, src, afterAttrs) => {
     if (isExternalOrSpecialUrl(src)) return fullTag;
     const matched = findMatchingFile(fileMap, targetFile.path, src);
@@ -388,21 +404,19 @@ export function bundleProjectHtml(
     return `<script ${combinedAttrs} data-hostdeploy-src="${matched.path}">\n${safeScriptContent}\n</script>`;
   });
 
-  // 3. Inline <style> url(...) references
   html = html.replace(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi, (_full, attrs, cssBody) => {
     const updatedCss = resolveCssUrls(cssBody, targetFile.path, fileMap);
     return `<style${attrs}>${updatedCss}</style>`;
   });
 
-  // 4. Replace local src="..." & poster="..."
   html = html.replace(/\b(src|poster)\s*=\s*(['"])([^'"]+)\2/gi, (fullAttr, attrName, _q, ref) => {
     if (isExternalOrSpecialUrl(ref)) return fullAttr;
     const matched = findMatchingFile(fileMap, targetFile.path, ref);
     if (!matched) return fullAttr;
-    return `${attrName}="${getFileDataUrl(matched)}"`;
+    const dataUrl = getFileDataUrl(matched);
+    return dataUrl ? `${attrName}="${dataUrl}"` : fullAttr;
   });
 
-  // 5. Build virtual file lookup & navigation shim (supports both HTML & non-HTML target links)
   const virtualTextFiles: Record<string, { content: string; mimeType: string; isBinary: boolean }> = {};
   const allPaths: string[] = [];
   for (const f of files) {
